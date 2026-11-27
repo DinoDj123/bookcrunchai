@@ -102,8 +102,10 @@ function SummaryFor(choice: Choice) {
     };
   }, [bookId, length, language, attempt]);
 
-  // Polling, as for the book's own job (FR-012): every 2.5 s until the job is no longer queued
-  // or running. The effect ends itself, because every other view has no job to follow.
+  // Polling, as for the book's own job (FR-012): at once, then every 2.5 s until the job is no
+  // longer queued or running. The first poll does not wait, so a job that is already running
+  // (the page was reloaded) is not shown as waiting in the queue. The effect ends itself, because
+  // every other view has no job to follow.
   const jobId = view.kind === "generating" ? view.jobId : null;
   useEffect(() => {
     if (!jobId) return;
@@ -137,6 +139,7 @@ function SummaryFor(choice: Choice) {
       }
     };
 
+    void poll();
     const timer = setInterval(poll, POLL_INTERVAL_MS);
     return () => {
       ignore = true;

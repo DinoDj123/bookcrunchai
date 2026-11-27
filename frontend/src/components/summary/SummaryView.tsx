@@ -1,4 +1,6 @@
-import { chapterAnchor } from "@/lib/chapter-anchor";
+"use client";
+
+import { chapterAnchor, reopenChapterAnchor } from "@/lib/chapter-anchor";
 import { type Summary, WORDS_PER_MINUTE } from "@/lib/summaries";
 
 /** Text from the model as paragraphs: a blank line starts a new one. */
@@ -62,6 +64,7 @@ export function SummaryView({ summary }: { summary: Summary }) {
                     browser's hashchange event (see lib/chapter-anchor.ts). */}
                 <a
                   href={`#${chapterAnchor(idea.chapter_position)}`}
+                  onClick={() => reopenChapterAnchor(idea.chapter_position)}
                   className="text-primary w-fit underline underline-offset-4"
                 >
                   {titles.get(idea.chapter_position) ?? "Source chapter"}

@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     llm_max_concurrency: int = 5
     # One attempt of one LLM request; a call is tried up to 3 times.
     llm_timeout_seconds: float = 180
+    # Input of one chapter notes request in estimated tokens (FR-007, pipeline contract 6.3); a
+    # longer chapter is split into sections. The default (DEFAULT_NOTES_BUDGET_TOKENS of the
+    # contract) leaves room for the prompt and the answer in a model context of 8,192 tokens.
+    notes_budget_tokens: int = 6000
 
     # Rate limits (section 4.2, app.api.rate_limit): login attempts per client address per minute,
     # uploads per user per hour.

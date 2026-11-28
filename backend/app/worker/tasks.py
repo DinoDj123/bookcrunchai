@@ -3,10 +3,10 @@ a task gets only the job ID from the queue, reads its input from the database an
 progress and results back to it.
 
 process_book runs the stages parsing -> chunking -> chapter notes (Appendix C) and then marks the
-book ready. Embedding is added in week 3. generate_summary runs the reduce step for one summary
-(FR-008): one length and one language, from the chapter notes. Chunking, chapter notes and the
-reduce step come from Track A; until their contract is agreed, the worker uses the fakes in
-app.worker.pipeline_draft.
+book ready. Embedding is added in week 3. Chunking and chapter notes come from Track A through
+app.pipeline (docs/contracts/pipeline.md). generate_summary runs the reduce step for one summary
+(FR-008): one length and one language, from the chapter notes; until Track A's reduce step is
+wired, it uses the fake in app.worker.summary_draft.
 
 Every stage is stored as soon as it is finished, and a retried job continues from there
 (specification 4.5): a book that already has chunks is not parsed or chunked again, and only the
@@ -66,26 +66,28 @@ from app.parsing import (
     get_parse_book,
     validate_parsed_book,
 )
-from app.worker.jobs import GENERIC_ERROR_MESSAGE, INTERNAL_ERROR, MAX_TRIES, JobFailed, run_job
-
-# TEMPORARY: from app.pipeline once the chunking contract is agreed with Track A (see the module).
-from app.worker.pipeline_draft import (
+from app.pipeline import (
+    NOTES_KINDS,
     ChapterForNotes,
-    ChapterForSummary,
     ChunkDraft,
     PipelineContractViolation,
-    SummaryDraft,
-    WriteBookSummaryFn,
     WriteChapterNotesFn,
-    drop_invalid_key_ideas,
     get_chunk_chapter,
-    get_write_book_summary,
     get_write_chapter_notes,
-    notes_implementation,
-    summary_implementation,
-    summary_word_count,
     validate_chapter_notes,
     validate_chunks,
+)
+from app.worker.jobs import GENERIC_ERROR_MESSAGE, INTERNAL_ERROR, MAX_TRIES, JobFailed, run_job
+
+# TEMPORARY: Track A's reduce step (app.pipeline.summary) replaces this draft and its fake.
+from app.worker.summary_draft import (
+    ChapterForSummary,
+    SummaryDraft,
+    WriteBookSummaryFn,
+    drop_invalid_key_ideas,
+    get_write_book_summary,
+    summary_implementation,
+    summary_word_count,
     validate_summary,
 )
 
@@ -103,8 +105,8 @@ JOB_TIMEOUT_SECONDS = 600
 # is stuck; without a limit of our own, ARQ's job timeout would stop the task before it could mark
 # the book failed. Must stay below JOB_TIMEOUT_SECONDS.
 PARSE_TIMEOUT_SECONDS: float = 300
-# Chunking is quick (the draft contract asks for under 2 seconds for a long novel); this only
-# catches a chunker that hangs.
+# Chunking is quick (the pipeline contract asks for under 2 seconds for a long novel, rule 3.15);
+# this only catches a chunker that hangs.
 CHUNK_TIMEOUT_SECONDS: float = 60
 # A job still "running" this long after it started was abandoned (see fail_stale_jobs).
 STALE_AFTER_SECONDS = JOB_TIMEOUT_SECONDS + 120
@@ -113,11 +115,6 @@ STALE_AFTER_SECONDS = JOB_TIMEOUT_SECONDS + 120
 # parsing ends at 10 %, chunking at 20 %, and chapter notes fill the rest, chapter by chapter.
 PROGRESS_PARSED = 10
 PROGRESS_CHUNKED = 20
-
-# Chapters that get chapter notes. PROPOSAL in the draft contract (section 8), to be confirmed by
-# Track A: back matter (notes, index, other works printed after the book) adds cost and little to
-# a summary of the book.
-NOTES_KINDS = (ChapterKind.FRONT_MATTER.value, ChapterKind.CHAPTER.value)
 
 PARSER_CONTRACT_VIOLATION = "PARSER_CONTRACT_VIOLATION"
 PARSER_INTERNAL_ERROR = "PARSER_INTERNAL_ERROR"
@@ -208,8 +205,8 @@ async def _parse_and_chunk(
     job.progress = PROGRESS_PARSED
     await session.commit()
 
-    # Chunking cannot fail for a valid book (draft contract rule 14): any error is a bug in the
-    # chunker, and the same book would hit it again, so the job fails at once.
+    # Chunking cannot fail for a valid book (pipeline contract rule 3.14): any error is a bug in
+    # the chunker, and the same book would hit it again, so the job fails at once.
     try:
         async with asyncio.timeout(CHUNK_TIMEOUT_SECONDS):
             chunks = await asyncio.to_thread(_chunk_book, parsed)
@@ -292,20 +289,14 @@ def _notes_progress(done: int, total: int) -> int:
     return PROGRESS_CHUNKED + (100 - PROGRESS_CHUNKED) * done // total
 
 
-def _make_notes_llm(ctx: dict[str, Any], book: Book, job: Job) -> LLMClient:
-    """The fake notes make no calls, so they need no client and no API key."""
-    if notes_implementation() == "fake":
-        return FakeLLMClient()
-    return make_llm_client(ctx["session_factory"], book.id, job.id)
-
-
 async def _write_notes(ctx: dict[str, Any], session: AsyncSession, job: Job, book: Book) -> None:
-    """Chapter notes (FR-007) for every chapter that should have them and has none yet. Chapters
-    run in parallel; the LLM client limits how many requests are open at once. Each chapter's notes
-    are committed as soon as they arrive, so a failure later keeps them."""
+    """Chapter notes (FR-007) for every chapter that should have them (NOTES_KINDS: not back
+    matter) and has none yet. Chapters run in parallel; the LLM client limits how many requests
+    are open at once. Each chapter's notes are committed as soon as they arrive, so a failure
+    later keeps them."""
     rows = await session.scalars(
         select(Chapter)
-        .where(Chapter.book_id == book.id, Chapter.kind.in_(NOTES_KINDS))
+        .where(Chapter.book_id == book.id, Chapter.kind.in_([kind.value for kind in NOTES_KINDS]))
         .order_by(Chapter.position)
     )
     chapters = list(rows)
@@ -328,8 +319,11 @@ async def _write_notes(ctx: dict[str, Any], session: AsyncSession, job: Job, boo
         texts[chapter_id].append(text)
 
     write = get_write_chapter_notes()
-    llm = _make_notes_llm(ctx, book, job)
-    model = get_settings().llm_model_fast
+    settings = get_settings()
+    # Built for the fake notes too: it opens no connection until it is called, and needs no key.
+    llm = make_llm_client(ctx["session_factory"], book.id, job.id)
+    model = settings.llm_model_fast
+    budget_tokens = settings.notes_budget_tokens
 
     async def notes_for(chapter: Chapter) -> tuple[Chapter, str]:
         item = ChapterForNotes(
@@ -338,7 +332,9 @@ async def _write_notes(ctx: dict[str, Any], session: AsyncSession, job: Job, boo
             kind=ChapterKind(chapter.kind),
             chunks=tuple(texts[chapter.id]),
         )
-        notes = await _call_notes(ctx, job, write, item, book.source_language, llm, model)
+        notes = await _call_notes(
+            ctx, job, write, item, book.source_language, llm, model, budget_tokens
+        )
         return chapter, notes
 
     tasks = [asyncio.create_task(notes_for(chapter)) for chapter in todo]
@@ -365,10 +361,15 @@ async def _call_notes(
     language: str | None,
     llm: LLMClient,
     model: str,
+    budget_tokens: int,
 ) -> str:
-    """One chapter's notes, with every failure turned into what the job should do."""
+    """One chapter's notes, with every failure turned into what the job should do (pipeline
+    contract 7.4). An LLMError is decided by error.retryable, not by its code: the notes raise
+    LLM_REQUEST_FAILED with retryable=True after two invalid answers of the model."""
     try:
-        notes = await write(chapter, language=language, llm=llm, model=model)
+        notes = await write(
+            chapter, language=language, llm=llm, model=model, budget_tokens=budget_tokens
+        )
         validate_chapter_notes(notes)
     except LLMError as error:
         _fail_on_llm_error(ctx, job, error, f"chapter {chapter.position}")
@@ -449,7 +450,7 @@ async def _summarise(ctx: dict[str, Any], session: AsyncSession, job: Job) -> No
         select(Chapter)
         .where(
             Chapter.book_id == book.id,
-            Chapter.kind.in_(NOTES_KINDS),
+            Chapter.kind.in_([kind.value for kind in NOTES_KINDS]),
             Chapter.notes.is_not(None),
         )
         .order_by(Chapter.position)

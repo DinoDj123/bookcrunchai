@@ -78,8 +78,11 @@ provider is configuration only (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_FAST`,
 `LLM_MODEL_STRONG`, see `.env.example`):
 
 - **Locally:** [Ollama](https://ollama.com) on your machine, `ollama pull gemma3:4b` and
-  `ollama pull gemma3:12b`, with `OLLAMA_CONTEXT_LENGTH=32768` (the default context is too small
-  for a chapter). The containers reach it at `host.docker.internal:11434`.
+  `ollama pull gemma3:12b`, with `OLLAMA_CONTEXT_LENGTH=8192` or more. The requests are sized
+  for a context of 8,192 tokens (`NOTES_BUDGET_TOKENS=6000` of input per chapter notes request);
+  with a smaller context Ollama cuts a longer input off **without any error**, and the notes would
+  be written from only a part of the chapter. The containers reach it at
+  `host.docker.internal:11434`.
 - **Demo host:** Railway has no GPUs, so the demo uses a hosted provider of open-weight models
   (to be decided, specification 5.5).
 - Check the settings with one real call: `docker compose exec worker python scripts/llm_smoke.py`
@@ -163,19 +166,23 @@ writes status, results and errors back. PostgreSQL is the only place where job s
 - Chapters and their chunks are stored together as soon as chunking is done, and every chapter's
   notes as soon as they arrive. A retried job continues from there: a book that already has chunks
   is not parsed again, and only chapters without notes get notes, so no LLM call is paid twice.
-- Chapter notes are written for front matter and chapters, not for back matter (proposal waiting
-  for Track A).
-- **Temporary:** chunking and chapter notes are fakes in `app/worker/pipeline_draft.py`
-  (`BOOKCRUNCH_CHUNKER=fake`, `BOOKCRUNCH_NOTES=fake`), built on the draft chunking contract that
-  Track A has not agreed yet. The fake notes make no LLM call. When Track A's code is merged, the
-  worker imports it from `app.pipeline` and the draft module is deleted.
+- Chapter notes are written for front matter and chapters, not for back matter (pipeline
+  contract, section 5).
+- Chunking and chapter notes are Track A's code, which the worker gets only through
+  `app.pipeline` (`docs/contracts/pipeline.md`). `BOOKCRUNCH_CHUNKER` and `BOOKCRUNCH_NOTES` pick
+  the implementation: `real` (the default) or `fake`. The fake notes make no LLM call, so the
+  worker runs without a model; the automated tests use the fakes or a fake model.
+- One chapter notes request gets at most `NOTES_BUDGET_TOKENS` of input (6,000 estimated tokens by
+  default); a longer chapter is split into sections whose notes are merged.
 
 - A file the parser rejects (damaged, protected, scanned, not a book) fails the job at once with
   the parser's error code; the book is marked `failed` too. A chunker or notes code that breaks
   its contract or crashes fails the job at once as well (`CHUNKER_…`, `NOTES_…` codes).
-- An LLM call that cannot succeed fails the job at once: `COST_LIMIT_EXCEEDED` (FR-017) or
-  `LLM_REQUEST_FAILED`. An LLM service that stays unavailable is retried like any other error and
-  ends as `LLM_UNAVAILABLE` after the last attempt.
+- An LLM call that cannot succeed fails the job at once: `COST_LIMIT_EXCEEDED` (FR-017) or a
+  refused request (`LLM_REQUEST_FAILED`). The worker decides by the error's `retryable` flag, not
+  by its code: an LLM service that stays unavailable, or a model that answers a chapter with
+  invalid notes twice (also `LLM_REQUEST_FAILED`, but retryable), is retried like any other error
+  and ends with that code after the last attempt.
 - Other errors (database, network) are retried by ARQ, 3 attempts in total, then the job and the
   book are marked `failed` with `INTERNAL_ERROR`. An attempt that died with the worker (killed,
   out of memory) counts too.

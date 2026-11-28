@@ -1,4 +1,4 @@
-"""The draft summary contract of the worker (app.worker.pipeline_draft): the fake reduce function
+"""The draft summary contract of the worker (app.worker.summary_draft): the fake reduce function
 follows it, validate_summary catches what FR-008 and FR-009 forbid. No database needed."""
 
 import dataclasses
@@ -7,7 +7,7 @@ import pytest
 
 from app.db.models import Language, SummaryLength
 from app.llm.fake import FakeLLMClient
-from app.worker.pipeline_draft import (
+from app.worker.summary_draft import (
     KEY_IDEA_RANGE,
     LENGTH_TOLERANCE,
     TARGET_WORDS,

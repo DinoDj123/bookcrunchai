@@ -17,7 +17,8 @@ from app.db.models import Book, Chapter, ChapterSummary, Job, KeyIdea, Summary
 from app.llm.base import LLMError, LLMErrorCode
 from app.worker import tasks
 from app.worker.jobs import MAX_TRIES
-from app.worker.pipeline_draft import (
+from app.worker.settings import WorkerSettings
+from app.worker.summary_draft import (
     KEY_IDEA_RANGE,
     TARGET_WORDS,
     ChapterForSummary,
@@ -25,7 +26,6 @@ from app.worker.pipeline_draft import (
     SummaryDraft,
     fake_write_book_summary,
 )
-from app.worker.settings import WorkerSettings
 from app.worker.tasks import (
     COST_LIMIT_MESSAGE,
     LLM_UNAVAILABLE_MESSAGE,

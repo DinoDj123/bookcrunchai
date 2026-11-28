@@ -320,6 +320,30 @@ async def test_queue_down_keeps_the_waiting_job_for_the_next_request(
     assert len(await summary_jobs(session, book)) == 1
 
 
+async def test_job_handed_over_after_the_queue_came_back_is_counted(
+    client: AsyncClient,
+    registered: str,
+    session: AsyncSession,
+    queue: FakeQueue,
+    counter: FakeCounter,
+) -> None:
+    book = await add_book(session, registered)
+    started = f"rate:summary:{registered}"
+    queue.fail = True
+    assert (await client.post(summaries_path(book), json=FIVE_CNR)).status_code == 503
+    assert started not in counter.counts  # nothing was started
+
+    # The request that really starts the job uses up one of the user's summaries.
+    queue.fail = False
+    assert (await client.post(summaries_path(book), json=FIVE_CNR)).status_code == 202
+    assert counter.counts[started] == 1
+
+    # Asking again while the queue holds the job starts nothing and is not counted.
+    queue.held = True
+    assert (await client.post(summaries_path(book), json=FIVE_CNR)).status_code == 202
+    assert counter.counts[started] == 1
+
+
 async def test_queue_down_on_a_failed_summary_keeps_the_new_job(
     client: AsyncClient, registered: str, session: AsyncSession, queue: FakeQueue
 ) -> None:

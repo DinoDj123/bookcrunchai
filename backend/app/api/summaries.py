@@ -226,10 +226,14 @@ async def request_summary(
             # Normally already in the queue, and this does nothing (same job ID). But if the API
             # stopped between saving the job and enqueuing it, nobody else would ever start it.
             try:
-                await enqueue_job(queue, job)
+                handed_over = await enqueue_job(queue, job)
             except Exception as error:
                 logger.exception("Job %s could not be queued", job.id)
                 raise queue_unavailable() from error
+            if handed_over:
+                # The queue did not have the job: the request that saved it answered 503 and
+                # counted nothing, so the job is counted now, when it really starts.
+                await count_summary(counter, user_id)
         return queued_answer(summary, job)
 
     # New, failed, or waiting without a job: a new job, which is new LLM work and is counted. A

@@ -6,10 +6,11 @@ A chapter whose prompt fits budget_tokens is one request. A longer chapter is sp
 of consecutive whole chunks, each section fits the budget, the sections are summarised in parallel
 (the client's semaphore limits how many run at once) and one more request merges their notes.
 
-Every answer is cleaned (code fences, markdown headings and an introduction like "Here are the
-notes:" are removed) and checked with validate_chapter_notes(). An answer that was cut off, is
-empty or is too long is asked for once more with a shorter length; a second bad answer raises
-LLMError(LLM_REQUEST_FAILED, retryable=True). LLMError from the client is passed on unchanged.
+Every answer is cleaned (code fences, markdown headings, an introduction like "Here are the
+notes:" and a label line like "Notes on Chapter I:" are removed) and checked with
+validate_chapter_notes(). An answer that was cut off, is empty or is too long is asked for once
+more with a shorter length; a second bad answer raises LLMError(LLM_REQUEST_FAILED,
+retryable=True). LLMError from the client is passed on unchanged.
 """
 
 from __future__ import annotations
@@ -51,6 +52,11 @@ INTRODUCTION = re.compile(
     r"^\s*(?:(?:sure|okay|ok|certainly)\b[^\n:]{0,20}?[.,!]\s*)?"
     r"here (?:are|is) [^\n:]{0,80}?\bnotes?\b[^\n:]{0,80}:\s*",
     re.IGNORECASE,
+)
+# A label on a line of its own before the notes: "Notes on Chapter I:", "Notes:", "Summary:",
+# "Chapter notes:". Only a whole first line; "Summary: Elizabeth ..." is text and stays.
+LABEL_LINE = re.compile(
+    r"^\s*(?:notes(?: on [^\n]*)?|summary|chapter notes):[ \t]*(?:\n|$)", re.IGNORECASE
 )
 EXTRA_BLANK_LINES = re.compile(r"\n{3,}")
 
@@ -122,6 +128,7 @@ def clean_notes(text: str) -> str:
     text = CODE_FENCE.sub("", text)
     text = HEADING.sub("", text)
     text = INTRODUCTION.sub("", text, count=1)
+    text = LABEL_LINE.sub("", text, count=1)
     text = EXTRA_BLANK_LINES.sub("\n\n", text)
     return text.strip()
 

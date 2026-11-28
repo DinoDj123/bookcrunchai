@@ -262,6 +262,41 @@ def test_clean_notes_keeps_the_text_itself() -> None:
     assert clean_notes(text) == text
 
 
+def test_clean_notes_removes_the_label_line_of_gemma3_4b() -> None:
+    """gemma3:4b started its notes on Pride and Prejudice, Chapter I, with this label line."""
+    body = (
+        "Mrs. Bennet tells Mr. Bennet that Netherfield Park has been let at last, to a young "
+        "man of large fortune from the north of England, Mr. Bingley.\n\n"
+        "She hopes he will marry one of their daughters and asks Mr. Bennet to visit him."
+    )
+    assert clean_notes(f"Notes on Chapter I:\n\n{body}") == body
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["Notes:", "Summary:", "Chapter notes:", "NOTES ON CHAPTER 3 (part 1 of 2):", "Notes: "],
+)
+def test_clean_notes_removes_a_label_line(label: str) -> None:
+    assert clean_notes(f"{label}\nElizabeth meets Mr. Darcy.") == "Elizabeth meets Mr. Darcy."
+
+
+def test_clean_notes_removes_an_introduction_and_a_label_line() -> None:
+    answer = "Here are the notes:\nNotes on Chapter I:\nElizabeth meets Mr. Darcy."
+    assert clean_notes(answer) == "Elizabeth meets Mr. Darcy."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Summary: Elizabeth meets Mr. Darcy.",  # text on the same line
+        "Notes on the ball: Elizabeth meets Mr. Darcy.",  # text after the colon
+        "Elizabeth meets Mr. Darcy.\nNotes:\nShe dislikes him.",  # not the first line
+    ],
+)
+def test_clean_notes_keeps_lines_that_are_not_a_leading_label(text: str) -> None:
+    assert clean_notes(text) == text
+
+
 def test_cleaned_answer_is_returned() -> None:
     llm = FakeLLMClient([f"```\n# Notes\n{GOOD_NOTES}\n```"])
     assert write(chapter("Text."), llm) == GOOD_NOTES.strip()

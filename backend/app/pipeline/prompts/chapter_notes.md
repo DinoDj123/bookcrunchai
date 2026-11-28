@@ -18,4 +18,4 @@ Title: {{title}}
 {{text}}
 </chapter>
 
-Write the notes on this text.
+Write the notes on this text in your own words. Do not copy sentences from the text.

@@ -4,7 +4,9 @@ progress and results back to it.
 
 process_book runs the stages parsing -> chunking -> chapter notes (Appendix C) and then marks the
 book ready. Embedding is added in week 3. Chunking and chapter notes come from Track A through
-app.pipeline (docs/contracts/pipeline.md).
+app.pipeline (docs/contracts/pipeline.md). generate_summary runs the reduce step for one summary
+(FR-008): one length and one language, from the chapter notes. The reduce step is Track A's
+write_book_summary (app.pipeline.summary), or a fake that needs no model (app.worker.summary_step).
 
 Every stage is stored as soon as it is finished, and a retried job continues from there
 (specification 4.5): a book that already has chunks is not parsed or chunked again, and only the
@@ -36,7 +38,23 @@ from sqlalchemy import delete, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.db.models import Book, BookStatus, Chapter, Chunk, Job, JobStage, JobStatus, JobType
+from app.db.models import (
+    Book,
+    BookStatus,
+    Chapter,
+    ChapterSummary,
+    Chunk,
+    Job,
+    JobStage,
+    JobStatus,
+    JobType,
+    KeyIdea,
+    Language,
+    Summary,
+    SummaryLength,
+    SummaryStatus,
+)
+from app.db.queries import latest_summary_job
 from app.llm.base import LLMClient, LLMError, LLMErrorCode
 from app.llm.factory import make_llm_client
 from app.parsing import (
@@ -58,9 +76,21 @@ from app.pipeline import (
     validate_chapter_notes,
     validate_chunks,
 )
+from app.pipeline.summary import BookForSummary, BookSummaryDraft, ChapterNotes, SummaryError
 from app.worker.jobs import GENERIC_ERROR_MESSAGE, INTERNAL_ERROR, MAX_TRIES, JobFailed, run_job
+from app.worker.summary_step import (
+    WriteBookSummaryFn,
+    get_write_book_summary,
+    summary_implementation,
+)
 
-__all__ = ["GENERIC_ERROR_MESSAGE", "MAX_TRIES", "fail_stale_jobs", "process_book"]
+__all__ = [
+    "GENERIC_ERROR_MESSAGE",
+    "MAX_TRIES",
+    "fail_stale_jobs",
+    "generate_summary",
+    "process_book",
+]
 
 # ARQ stops a task that runs longer than this (WorkerSettings.job_timeout).
 JOB_TIMEOUT_SECONDS = 600
@@ -85,9 +115,27 @@ CHUNKER_CONTRACT_VIOLATION = "CHUNKER_CONTRACT_VIOLATION"
 CHUNKER_INTERNAL_ERROR = "CHUNKER_INTERNAL_ERROR"
 NOTES_CONTRACT_VIOLATION = "NOTES_CONTRACT_VIOLATION"
 NOTES_INTERNAL_ERROR = "NOTES_INTERNAL_ERROR"
+NO_CHAPTER_NOTES = "NO_CHAPTER_NOTES"
+SUMMARY_INVALID = "SUMMARY_INVALID"
+SUMMARY_INTERNAL_ERROR = "SUMMARY_INTERNAL_ERROR"
+SUMMARY_TIMEOUT = "SUMMARY_TIMEOUT"
 
 COST_LIMIT_MESSAGE = "This book has reached its cost limit for AI processing."
 LLM_UNAVAILABLE_MESSAGE = "The AI service is not available at the moment. Please try again later."
+SUMMARY_INVALID_MESSAGE = "The AI did not produce a usable summary. Please try again."
+SUMMARY_TIMEOUT_MESSAGE = "The AI took too long to write the summary. Please try again later."
+# For a summary job that failed for a reason the user can do nothing about. The generic message
+# of app.worker.jobs speaks of processing the book, but the book is fine and stays ready.
+SUMMARY_ERROR_MESSAGE = "Something went wrong while writing the summary. Please try again."
+
+# All the requests of one summary together (one request, or the groups of chapters and the final
+# request; an invalid answer is asked for once more), each with the LLM client's own retries.
+# Without a limit of our own, a slow model would run into ARQ's job timeout, which stops the task
+# without failing the job, and the summary would stay "running" until fail_stale_jobs. Must stay
+# below JOB_TIMEOUT_SECONDS.
+SUMMARY_TIMEOUT_SECONDS: float = 480
+# summaries.model of a summary written by the fake reduce step, which calls no model.
+FAKE_MODEL = "fake"
 
 logger = logging.getLogger(__name__)
 
@@ -317,14 +365,7 @@ async def _call_notes(
         )
         validate_chapter_notes(notes)
     except LLMError as error:
-        if error.code == LLMErrorCode.COST_LIMIT_EXCEEDED:
-            raise JobFailed(error.code.value, COST_LIMIT_MESSAGE) from error
-        if not error.retryable:
-            logger.error("Job %s, chapter %s: %s", job.id, chapter.position, error.message)
-            raise JobFailed(error.code.value) from error
-        if ctx["job_try"] >= MAX_TRIES:
-            # The client has already tried every call several times, in every try of the job.
-            raise JobFailed(error.code.value, LLM_UNAVAILABLE_MESSAGE) from error
+        _fail_on_llm_error(ctx, job, error, f"chapter {chapter.position}")
         raise  # run_job tries the job again later; the notes written so far stay
     except PipelineContractViolation as error:
         logger.exception("Job %s, chapter %s: notes break the contract", job.id, chapter.position)
@@ -335,12 +376,207 @@ async def _call_notes(
     return notes
 
 
+def _fail_on_llm_error(ctx: dict[str, Any], job: Job, error: LLMError, where: str) -> None:
+    """Raise JobFailed for an LLM error the job should fail on now. Returns for an error worth
+    another try of the job; the caller then re-raises it and run_job has ARQ try again."""
+    if error.code == LLMErrorCode.COST_LIMIT_EXCEEDED:
+        raise JobFailed(error.code.value, COST_LIMIT_MESSAGE) from error
+    if not error.retryable:
+        logger.error("Job %s, %s: %s", job.id, where, error.message)
+        raise JobFailed(error.code.value) from error
+    if ctx["job_try"] >= MAX_TRIES:
+        # The client has already tried every call several times, in every try of the job.
+        raise JobFailed(error.code.value, LLM_UNAVAILABLE_MESSAGE) from error
+
+
 async def _fail(session: AsyncSession, job: Job) -> None:
     """run_job's on_failure: the book of a failed process_book job fails with it, in the same
     transaction, so a book never stays in "processing" (specification 4.5)."""
     book = await session.get_one(Book, job.book_id)
     book.status = BookStatus.FAILED
     book.error_code = job.error_code
+
+
+# --------------------------------------------------------------------------- book summary
+
+
+async def generate_summary(ctx: dict[str, Any], job_id: str) -> None:
+    """Write the summary of a generate_summary job (FR-008) from the book's chapter notes.
+
+    job.params holds summary_id, length and language; the API has saved the summary as "queued".
+    A summary that is already ready is left as it is (FR-014). A failed job fails its summary;
+    the book stays ready, because the book itself is fine.
+    """
+    await run_job(ctx, job_id, _summarise, on_failure=_fail_summary)
+
+
+def _summary_id(job: Job) -> uuid.UUID | None:
+    value = (job.params or {}).get("summary_id")
+    return uuid.UUID(value) if value else None
+
+
+async def _is_superseded(session: AsyncSession, summary: Summary, job: Job) -> bool:
+    """True if the summary is ready, or a newer job has taken it over. An old job can come back
+    after fail_stale_jobs failed it (ARQ still holds a try of it) while the user has already asked
+    again; then only the newest job may write the summary, or it would be paid for and stored
+    twice."""
+    if summary.status == SummaryStatus.READY:
+        return True
+    latest = await latest_summary_job(session, summary)
+    return latest is None or latest.id != job.id
+
+
+async def _summarise(ctx: dict[str, Any], session: AsyncSession, job: Job) -> None:
+    summary_id = _summary_id(job)
+    summary = await session.get(Summary, summary_id) if summary_id else None
+    if summary is None:
+        raise JobFailed(INTERNAL_ERROR)  # the API always saves the summary first
+    if await _is_superseded(session, summary, job):
+        logger.info("Job %s: summary %s is ready or has a newer job", job.id, summary.id)
+        return
+    book = await session.get_one(Book, job.book_id)
+    summary.status = SummaryStatus.RUNNING
+    job.stage = JobStage.REDUCE
+    await session.commit()
+
+    rows = await session.scalars(
+        select(Chapter)
+        .where(
+            Chapter.book_id == book.id,
+            Chapter.kind.in_([kind.value for kind in NOTES_KINDS]),
+            Chapter.notes.is_not(None),
+        )
+        .order_by(Chapter.position)
+    )
+    chapters = tuple(
+        ChapterNotes(c.position, c.title, ChapterKind(c.kind), c.word_count, c.notes)
+        for c in rows
+        if c.notes and c.notes.strip()
+    )
+    if not chapters:
+        raise JobFailed(NO_CHAPTER_NOTES)
+    book_input = BookForSummary(title=book.title, author=book.author, chapters=chapters)
+
+    fake = summary_implementation() == "fake"
+    # Built for the fake reduce step too: it opens no connection until it is called.
+    llm = make_llm_client(ctx["session_factory"], book.id, job.id)
+    model = get_settings().llm_model_strong
+    try:
+        async with asyncio.timeout(SUMMARY_TIMEOUT_SECONDS):
+            draft = await _call_summary(
+                ctx,
+                job,
+                get_write_book_summary(),
+                book_input,
+                SummaryLength(summary.length),
+                Language(summary.language),
+                llm,
+                model,
+            )
+    except TimeoutError as error:
+        logger.error("Job %s: the summary took longer than %ss", job.id, SUMMARY_TIMEOUT_SECONDS)
+        raise JobFailed(SUMMARY_TIMEOUT, SUMMARY_TIMEOUT_MESSAGE) from error
+    # What the reduce step accepted although it is not as asked: the length, discarded key ideas.
+    for warning in draft.warnings:
+        logger.warning("Job %s: summary %s: %s", job.id, summary.id, warning)
+
+    # Locked and read again: a newer job may have finished or taken over while the model wrote.
+    # The lock keeps two jobs from storing the summary at the same moment.
+    await session.refresh(summary, with_for_update=True)
+    if await _is_superseded(session, summary, job):
+        logger.info("Job %s: summary %s was finished by a newer job", job.id, summary.id)
+        return
+    await _save_summary(session, summary, draft, FAKE_MODEL if fake else model)
+
+
+async def _call_summary(
+    ctx: dict[str, Any],
+    job: Job,
+    write: WriteBookSummaryFn,
+    book: BookForSummary,
+    length: SummaryLength,
+    language: Language,
+    llm: LLMClient,
+    model: str,
+) -> BookSummaryDraft:
+    """The summary, with every failure turned into what the job should do.
+
+    The reduce step checks the model's answers itself and asks once more for an invalid one
+    (app.pipeline.summary, rules for the caller). So the worker neither validates the draft again
+    nor calls again: SummaryError means two invalid answers and fails the summary, and only an
+    LLMError with retryable=True is tried again, by the queue."""
+    settings = get_settings()
+    try:
+        return await write(
+            book,
+            length=length.value,
+            language=language.value,
+            llm=llm,
+            model=model,
+            budget_tokens=settings.notes_budget_tokens,
+            context_tokens=settings.llm_context_tokens,
+        )
+    except LLMError as error:
+        _fail_on_llm_error(ctx, job, error, "summary")
+        raise
+    except SummaryError as error:
+        logger.warning("Job %s: the model gave no valid summary: %s", job.id, error)
+        raise JobFailed(SUMMARY_INVALID, SUMMARY_INVALID_MESSAGE) from error
+    except Exception as error:
+        logger.exception("Job %s: the reduce step raised an unexpected error", job.id)
+        raise JobFailed(SUMMARY_INTERNAL_ERROR) from error
+
+
+async def _save_summary(
+    session: AsyncSession, summary: Summary, draft: BookSummaryDraft, model: str
+) -> None:
+    """Store the summary with its chapter summaries and key ideas. Not committed here: run_job
+    commits it together with the job becoming "done", so a summary is never half stored."""
+    # Nothing should be there, but a summary must never show two sets of rows.
+    await session.execute(delete(ChapterSummary).where(ChapterSummary.summary_id == summary.id))
+    await session.execute(delete(KeyIdea).where(KeyIdea.summary_id == summary.id))
+    rows = await session.execute(
+        select(Chapter.position, Chapter.id).where(Chapter.book_id == summary.book_id)
+    )
+    chapter_ids = {position: chapter_id for position, chapter_id in rows}
+    session.add_all(
+        ChapterSummary(
+            book_id=summary.book_id,
+            summary_id=summary.id,
+            chapter_id=chapter_ids[chapter.position],
+            content=chapter.content.strip(),
+        )
+        for chapter in draft.chapter_summaries
+    )
+    session.add_all(
+        KeyIdea(
+            book_id=summary.book_id,
+            summary_id=summary.id,
+            chapter_id=chapter_ids[idea.position],  # KeyIdeaDraft.position is the chapter's
+            position=position,
+            text=idea.text.strip(),
+        )
+        for position, idea in enumerate(draft.key_ideas, start=1)
+    )
+    summary.overview = draft.overview.strip()
+    summary.word_count = draft.word_count
+    summary.model = model
+    summary.status = SummaryStatus.READY
+
+
+async def _fail_summary(session: AsyncSession, job: Job) -> None:
+    """run_job's on_failure for generate_summary: the summary fails with its job, in the same
+    transaction. A new POST for the same length and language starts it again. An old job that
+    fails leaves alone a summary that a newer job has taken over.
+
+    Every failed summary job passes here (a failure of the task, the last try, a stale job), so
+    this is also where the generic message about the book is replaced by one about the summary."""
+    if job.error_message == GENERIC_ERROR_MESSAGE:
+        job.error_message = SUMMARY_ERROR_MESSAGE
+    summary_id = _summary_id(job)
+    summary = await session.get(Summary, summary_id) if summary_id else None
+    if summary is not None and not await _is_superseded(session, summary, job):
+        summary.status = SummaryStatus.FAILED
 
 
 async def fail_stale_jobs(ctx: dict[str, Any]) -> int:
@@ -371,6 +607,8 @@ async def fail_stale_jobs(ctx: dict[str, Any]) -> int:
             if job.type == JobType.PROCESS_BOOK and book.status == BookStatus.PROCESSING:
                 book.status = BookStatus.FAILED
                 book.error_code = INTERNAL_ERROR
+            if job.type == JobType.GENERATE_SUMMARY:
+                await _fail_summary(session, job)
             failed += 1
         await session.commit()
         return failed

@@ -29,10 +29,12 @@ ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 
 @pytest.fixture(autouse=True)
 def fake_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The worker's chunker and chapter notes are the fakes in every test that does not choose
-    otherwise: the defaults are the real ones, and the real notes call the model."""
+    """The worker's chunker, chapter notes and reduce step are the fakes in every test that does
+    not choose otherwise: the defaults are the real ones, and the real notes and the real reduce
+    step call the model."""
     monkeypatch.setenv("BOOKCRUNCH_CHUNKER", "fake")
     monkeypatch.setenv("BOOKCRUNCH_NOTES", "fake")
+    monkeypatch.setenv("BOOKCRUNCH_SUMMARY", "fake")
 
 
 @pytest.fixture(scope="session")

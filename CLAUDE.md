@@ -16,8 +16,8 @@ If a task needs a change in the other track, stop and say so instead of editing 
 
 | Area | Owner |
 |---|---|
-| `backend/app/parsing/` except the shared files below, `backend/tests/parsing/` except `test_contract.py`, `backend/tests/fixtures/books/`, `backend/app/pipeline/` except the shared files below (with `backend/app/pipeline/prompts/`), `backend/tests/pipeline/` except `test_contract.py`, `backend/app/api/summaries.py`, `backend/app/worker/summary_task.py`, `frontend/src/components/summary/`, `backend/scripts/pipeline_*.py`, later the rest of the LLM pipeline (summaries, retrieval) | **Track A — Dino Đerekerac** |
-| `frontend/` except `src/components/summary/`, `backend/app/api/` except `summaries.py`, `backend/app/db/`, `backend/app/worker/` except `summary_task.py`, `backend/app/core/`, migrations, Docker, CI, README | **Track B — Daris Velović** |
+| `backend/app/parsing/` except the shared files below, `backend/tests/parsing/` except `test_contract.py`, `backend/tests/fixtures/books/`, `backend/app/pipeline/` except the shared files below (with `backend/app/pipeline/prompts/`), `backend/tests/pipeline/` except `test_contract.py`, `backend/scripts/pipeline_*.py`, later the rest of the LLM pipeline (retrieval) | **Track A — Dino Đerekerac** |
+| `frontend/`, `backend/app/api/`, `backend/app/db/`, `backend/app/worker/`, `backend/app/core/`, `backend/app/llm/`, migrations, Docker, CI, README | **Track B — Daris Velović** |
 | **Shared contracts:** `backend/app/parsing/contract.py`, `backend/app/parsing/__init__.py`, `backend/app/parsing/fake.py`, `backend/tests/parsing/test_contract.py`, `backend/app/pipeline/contract.py`, `backend/app/pipeline/__init__.py`, `backend/app/pipeline/fake.py`, `backend/tests/pipeline/test_contract.py`, `docs/contracts/` | **Both — change only with agreement** |
 
 ## The parse_book contract (must follow)

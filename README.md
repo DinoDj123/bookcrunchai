@@ -196,22 +196,29 @@ writes status, results and errors back. PostgreSQL is the only place where job s
 notes, with the strong model (`LLM_MODEL_STRONG`); `job.params` names the summary. It runs only
 when `POST /books/{id}/summaries` asks for a summary that is not ready.
 
-- The result must have an overview, chapter summaries of known chapters (each at most once; a
-  chapter the model left out is accepted), 1,100 or 3,300 words ±15 % in all, and 5–10 or 10–15
-  key ideas. A key idea of an unknown chapter is dropped. An invalid result gets one more call,
-  then the job fails with `SUMMARY_INVALID`.
+- The reduce step is Track A's `write_book_summary` (`app/pipeline/summary.py`). It checks every
+  answer of the model itself and asks once more for an invalid one, so the worker neither
+  validates the result again nor calls again. A summary needs an overview, one summary for every
+  chapter that has notes, and 5–10 or 10–15 key ideas; a key idea of an unknown chapter is
+  dropped. Two invalid answers fail the job with `SUMMARY_INVALID`. A length outside 1,100 or
+  3,300 words ±15 % does not fail a summary: it is stored and the deviation is logged as a
+  warning (so is a 15-minute summary of a book too short to fill it).
+- A summary of a short book is one request; otherwise the chapters are summarised in groups and
+  one more request writes the overview and the key ideas. Every request gets at most
+  `NOTES_BUDGET_TOKENS` of input and fits a model context of `LLM_CONTEXT_TOKENS` (8,192).
 - The summary, its chapter summaries and key ideas are stored in the commit that marks the job
   done, so a summary is never half stored. A ready summary is never made again.
 - A failed job marks the summary `failed` and leaves the book `ready`; asking again starts a new
   job. LLM errors are handled as for chapter notes; `fail_stale_jobs` covers summary jobs too.
 - Only the newest job of a summary writes or fails it. An old job that ARQ delivers again after
   `fail_stale_jobs` failed it does nothing, so a summary is never paid for or stored twice.
-- Both reduce calls together have 480 s (`SUMMARY_TIMEOUT_SECONDS`), below ARQ's 600 s job
-  timeout; a slower model fails the job with `SUMMARY_TIMEOUT`.
-- **Temporary:** the reduce step is a fake (`BOOKCRUNCH_SUMMARY=fake`) that returns a summary of
-  exactly the target length from the notes' own words, without an LLM call. Track A writes the
-  real prompt (`write_book_summary` in the draft contract). `FAKE_SUMMARY_DELAY=5` makes the fake
-  wait, to see the job in the UI.
+- All the requests of one summary together have 480 s (`SUMMARY_TIMEOUT_SECONDS`), below ARQ's
+  600 s job timeout; a slower model fails the job with `SUMMARY_TIMEOUT`.
+- `BOOKCRUNCH_SUMMARY` picks the reduce step (`app/worker/summary_step.py`): `real` (the default)
+  or `fake`, which returns a summary of exactly the target length from the notes' own words
+  without an LLM call, for working on the API or the UI without a model. `FAKE_SUMMARY_DELAY=5`
+  makes the fake wait, to see the job in the UI. The choice is in the worker because the summary
+  is not part of the pipeline contract yet.
 
 ## Parsing
 

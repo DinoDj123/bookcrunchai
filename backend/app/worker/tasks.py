@@ -5,8 +5,8 @@ progress and results back to it.
 process_book runs the stages parsing -> chunking -> chapter notes (Appendix C) and then marks the
 book ready. Embedding is added in week 3. Chunking and chapter notes come from Track A through
 app.pipeline (docs/contracts/pipeline.md). generate_summary runs the reduce step for one summary
-(FR-008): one length and one language, from the chapter notes; until Track A's reduce step is
-wired, it uses the fake in app.worker.summary_draft.
+(FR-008): one length and one language, from the chapter notes. The reduce step is Track A's
+write_book_summary (app.pipeline.summary), or a fake that needs no model (app.worker.summary_step).
 
 Every stage is stored as soon as it is finished, and a retried job continues from there
 (specification 4.5): a book that already has chunks is not parsed or chunked again, and only the
@@ -57,7 +57,6 @@ from app.db.models import (
 from app.db.queries import latest_summary_job
 from app.llm.base import LLMClient, LLMError, LLMErrorCode
 from app.llm.factory import make_llm_client
-from app.llm.fake import FakeLLMClient
 from app.parsing import (
     ChapterKind,
     ContractViolation,
@@ -77,18 +76,12 @@ from app.pipeline import (
     validate_chapter_notes,
     validate_chunks,
 )
+from app.pipeline.summary import BookForSummary, BookSummaryDraft, ChapterNotes, SummaryError
 from app.worker.jobs import GENERIC_ERROR_MESSAGE, INTERNAL_ERROR, MAX_TRIES, JobFailed, run_job
-
-# TEMPORARY: Track A's reduce step (app.pipeline.summary) replaces this draft and its fake.
-from app.worker.summary_draft import (
-    ChapterForSummary,
-    SummaryDraft,
+from app.worker.summary_step import (
     WriteBookSummaryFn,
-    drop_invalid_key_ideas,
     get_write_book_summary,
     summary_implementation,
-    summary_word_count,
-    validate_summary,
 )
 
 __all__ = [
@@ -135,11 +128,11 @@ SUMMARY_TIMEOUT_MESSAGE = "The AI took too long to write the summary. Please try
 # of app.worker.jobs speaks of processing the book, but the book is fine and stays ready.
 SUMMARY_ERROR_MESSAGE = "Something went wrong while writing the summary. Please try again."
 
-# FR-008: a result that fails validation gets one more call, then the summary fails.
-SUMMARY_ATTEMPTS = 2
-# Both calls together, each with the LLM client's own retries. Without a limit of our own, a slow
-# model would run into ARQ's job timeout, which stops the task without failing the job, and the
-# summary would stay "running" until fail_stale_jobs. Must stay below JOB_TIMEOUT_SECONDS.
+# All the requests of one summary together (one request, or the groups of chapters and the final
+# request; an invalid answer is asked for once more), each with the LLM client's own retries.
+# Without a limit of our own, a slow model would run into ARQ's job timeout, which stops the task
+# without failing the job, and the summary would stay "running" until fail_stale_jobs. Must stay
+# below JOB_TIMEOUT_SECONDS.
 SUMMARY_TIMEOUT_SECONDS: float = 480
 # summaries.model of a summary written by the fake reduce step, which calls no model.
 FAKE_MODEL = "fake"
@@ -455,14 +448,18 @@ async def _summarise(ctx: dict[str, Any], session: AsyncSession, job: Job) -> No
         )
         .order_by(Chapter.position)
     )
-    chapters = tuple(ChapterForSummary(c.position, c.title, c.notes or "") for c in rows)
+    chapters = tuple(
+        ChapterNotes(c.position, c.title, ChapterKind(c.kind), c.word_count, c.notes)
+        for c in rows
+        if c.notes and c.notes.strip()
+    )
     if not chapters:
         raise JobFailed(NO_CHAPTER_NOTES)
+    book_input = BookForSummary(title=book.title, author=book.author, chapters=chapters)
 
     fake = summary_implementation() == "fake"
-    llm: LLMClient = (
-        FakeLLMClient() if fake else make_llm_client(ctx["session_factory"], book.id, job.id)
-    )
+    # Built for the fake reduce step too: it opens no connection until it is called.
+    llm = make_llm_client(ctx["session_factory"], book.id, job.id)
     model = get_settings().llm_model_strong
     try:
         async with asyncio.timeout(SUMMARY_TIMEOUT_SECONDS):
@@ -470,8 +467,7 @@ async def _summarise(ctx: dict[str, Any], session: AsyncSession, job: Job) -> No
                 ctx,
                 job,
                 get_write_book_summary(),
-                book.title,
-                chapters,
+                book_input,
                 SummaryLength(summary.length),
                 Language(summary.language),
                 llm,
@@ -480,6 +476,9 @@ async def _summarise(ctx: dict[str, Any], session: AsyncSession, job: Job) -> No
     except TimeoutError as error:
         logger.error("Job %s: the summary took longer than %ss", job.id, SUMMARY_TIMEOUT_SECONDS)
         raise JobFailed(SUMMARY_TIMEOUT, SUMMARY_TIMEOUT_MESSAGE) from error
+    # What the reduce step accepted although it is not as asked: the length, discarded key ideas.
+    for warning in draft.warnings:
+        logger.warning("Job %s: summary %s: %s", job.id, summary.id, warning)
 
     # Locked and read again: a newer job may have finished or taken over while the model wrote.
     # The lock keeps two jobs from storing the summary at the same moment.
@@ -494,39 +493,42 @@ async def _call_summary(
     ctx: dict[str, Any],
     job: Job,
     write: WriteBookSummaryFn,
-    title: str,
-    chapters: tuple[ChapterForSummary, ...],
+    book: BookForSummary,
     length: SummaryLength,
     language: Language,
     llm: LLMClient,
     model: str,
-) -> SummaryDraft:
-    """A valid summary, with at most SUMMARY_ATTEMPTS calls, and every failure turned into what
-    the job should do."""
-    positions = {chapter.position for chapter in chapters}
-    for attempt in range(1, SUMMARY_ATTEMPTS + 1):
-        try:
-            draft = await write(
-                title, chapters, length=length, language=language, llm=llm, model=model
-            )
-            draft = drop_invalid_key_ideas(draft, positions)
-            validate_summary(draft, positions, length)
-            return draft
-        except LLMError as error:
-            _fail_on_llm_error(ctx, job, error, "summary")
-            raise
-        except PipelineContractViolation as error:
-            logger.warning("Job %s: summary attempt %s is invalid: %s", job.id, attempt, error)
-            if attempt == SUMMARY_ATTEMPTS:
-                raise JobFailed(SUMMARY_INVALID, SUMMARY_INVALID_MESSAGE) from error
-        except Exception as error:
-            logger.exception("Job %s: the reduce step raised an unexpected error", job.id)
-            raise JobFailed(SUMMARY_INTERNAL_ERROR) from error
-    raise AssertionError("unreachable")  # the last attempt returns or raises
+) -> BookSummaryDraft:
+    """The summary, with every failure turned into what the job should do.
+
+    The reduce step checks the model's answers itself and asks once more for an invalid one
+    (app.pipeline.summary, rules for the caller). So the worker neither validates the draft again
+    nor calls again: SummaryError means two invalid answers and fails the summary, and only an
+    LLMError with retryable=True is tried again, by the queue."""
+    settings = get_settings()
+    try:
+        return await write(
+            book,
+            length=length.value,
+            language=language.value,
+            llm=llm,
+            model=model,
+            budget_tokens=settings.notes_budget_tokens,
+            context_tokens=settings.llm_context_tokens,
+        )
+    except LLMError as error:
+        _fail_on_llm_error(ctx, job, error, "summary")
+        raise
+    except SummaryError as error:
+        logger.warning("Job %s: the model gave no valid summary: %s", job.id, error)
+        raise JobFailed(SUMMARY_INVALID, SUMMARY_INVALID_MESSAGE) from error
+    except Exception as error:
+        logger.exception("Job %s: the reduce step raised an unexpected error", job.id)
+        raise JobFailed(SUMMARY_INTERNAL_ERROR) from error
 
 
 async def _save_summary(
-    session: AsyncSession, summary: Summary, draft: SummaryDraft, model: str
+    session: AsyncSession, summary: Summary, draft: BookSummaryDraft, model: str
 ) -> None:
     """Store the summary with its chapter summaries and key ideas. Not committed here: run_job
     commits it together with the job becoming "done", so a summary is never half stored."""
@@ -541,23 +543,23 @@ async def _save_summary(
         ChapterSummary(
             book_id=summary.book_id,
             summary_id=summary.id,
-            chapter_id=chapter_ids[chapter.chapter_position],
+            chapter_id=chapter_ids[chapter.position],
             content=chapter.content.strip(),
         )
-        for chapter in draft.chapters
+        for chapter in draft.chapter_summaries
     )
     session.add_all(
         KeyIdea(
             book_id=summary.book_id,
             summary_id=summary.id,
-            chapter_id=chapter_ids[idea.chapter_position],
+            chapter_id=chapter_ids[idea.position],  # KeyIdeaDraft.position is the chapter's
             position=position,
             text=idea.text.strip(),
         )
         for position, idea in enumerate(draft.key_ideas, start=1)
     )
     summary.overview = draft.overview.strip()
-    summary.word_count = summary_word_count(draft)
+    summary.word_count = draft.word_count
     summary.model = model
     summary.status = SummaryStatus.READY
 

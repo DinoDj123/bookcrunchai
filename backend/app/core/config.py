@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     # longer chapter is split into sections. The default (DEFAULT_NOTES_BUDGET_TOKENS of the
     # contract) leaves room for the prompt and the answer in a model context of 8,192 tokens.
     notes_budget_tokens: int = 6000
+    # Context of the models in tokens. A book summary request (FR-008) is sized so that its input
+    # (at most NOTES_BUDGET_TOKENS) and the longest answer it may get both fit into it.
+    llm_context_tokens: int = 8192
 
     # Rate limits (section 4.2, app.api.rate_limit): login attempts per client address per minute,
     # uploads per user per hour.

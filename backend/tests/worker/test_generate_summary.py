@@ -1,9 +1,11 @@
-"""generate_summary (FR-008, FR-009, FR-014): the reduce step on the chapter notes, its validation
-with one more try, what is stored, and how failures end the job and the summary. Uses the fake
-parser, chunker, notes and reduce step, never a paid API. Needs TEST_DATABASE_URL."""
+"""generate_summary (FR-008, FR-009, FR-014): the reduce step on the chapter notes, what is stored,
+and how failures end the job and the summary. Uses the fake parser, chunker, notes and reduce
+step, and a FakeLLMClient where Track A's reduce step is tried; never a real model. Needs
+TEST_DATABASE_URL."""
 
 import asyncio
 import dataclasses
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -13,19 +15,23 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Book, Chapter, ChapterSummary, Job, KeyIdea, Summary
-from app.llm.base import LLMError, LLMErrorCode
+from app.db.models import Book, Chapter, ChapterSummary, Job, KeyIdea, Summary, UsageStep
+from app.llm.base import LLMClient, LLMError, LLMErrorCode
+from app.llm.fake import FakeLLMClient
+from app.parsing import ChapterKind
+from app.pipeline.summary import (
+    KEY_IDEAS_COUNT,
+    TARGET_WORDS,
+    BookForSummary,
+    BookSummaryDraft,
+    ChapterNotes,
+    SummaryError,
+    allocate_words,
+)
 from app.worker import tasks
 from app.worker.jobs import MAX_TRIES
 from app.worker.settings import WorkerSettings
-from app.worker.summary_draft import (
-    KEY_IDEA_RANGE,
-    TARGET_WORDS,
-    ChapterForSummary,
-    KeyIdeaDraft,
-    SummaryDraft,
-    fake_write_book_summary,
-)
+from app.worker.summary_step import fake_write_book_summary
 from app.worker.tasks import (
     COST_LIMIT_MESSAGE,
     LLM_UNAVAILABLE_MESSAGE,
@@ -105,11 +111,11 @@ def use_summary(monkeypatch: pytest.MonkeyPatch, write: Any) -> None:
     monkeypatch.setattr(tasks, "get_write_book_summary", lambda: write)
 
 
-def returning(*results: SummaryDraft | Exception) -> tuple[Any, list[int]]:
+def returning(*results: BookSummaryDraft | Exception) -> tuple[Any, list[int]]:
     """A reduce step that returns (or raises) the given results in turn; also the call count."""
     calls: list[int] = []
 
-    async def write(*_args: Any, **_kwargs: Any) -> SummaryDraft:
+    async def write(*_args: Any, **_kwargs: Any) -> BookSummaryDraft:
         calls.append(1)
         result = results[len(calls) - 1]
         if isinstance(result, Exception):
@@ -119,14 +125,35 @@ def returning(*results: SummaryDraft | Exception) -> tuple[Any, list[int]]:
     return write, calls
 
 
-async def valid_draft(book: Book, length: str = "5min") -> SummaryDraft:
-    chapters = tuple(
-        ChapterForSummary(position, f"Chapter {position}", "notes words here")
-        for position in SUMMARY_POSITIONS
+async def book_for_summary(session: AsyncSession, book: Book) -> BookForSummary:
+    """What the worker gives the reduce step: the chapters that have notes, in order."""
+    rows = await session.scalars(
+        select(Chapter).where(Chapter.book_id == book.id).order_by(Chapter.position)
     )
+    return BookForSummary(
+        title=book.title,
+        author=book.author,
+        chapters=tuple(
+            ChapterNotes(c.position, c.title, ChapterKind(c.kind), c.word_count, c.notes)
+            for c in rows
+            if c.notes
+        ),
+    )
+
+
+async def valid_draft(session: AsyncSession, book: Book, length: str = "5min") -> BookSummaryDraft:
     return await fake_write_book_summary(
-        book.title, chapters, length=length, language="en", llm=None, model="m"
-    )  # type: ignore[arg-type]
+        await book_for_summary(session, book),
+        length=length,  # type: ignore[arg-type]
+        language="en",
+        llm=FakeLLMClient(),
+        model="m",
+        budget_tokens=6000,
+    )
+
+
+def words(count: int, word: str = "word") -> str:
+    return " ".join([word] * count)
 
 
 # --------------------------------------------------------------------------- success
@@ -143,13 +170,11 @@ async def test_summary_is_stored(
 
     assert summary.status == "ready"
     assert summary.overview and "cnr" in summary.overview
-    assert summary.word_count == TARGET_WORDS[length]  # type: ignore[index]
+    assert summary.word_count == TARGET_WORDS[length]
     assert summary.model == "fake"
     assert await stored_chapter_positions(session, summary) == SUMMARY_POSITIONS
     ideas = await stored_key_ideas(session, summary)
-    assert [position for position, _, _ in ideas] == list(
-        range(1, KEY_IDEA_RANGE[length][0] + 1)  # type: ignore[index]
-    )
+    assert [position for position, _, _ in ideas] == list(range(1, KEY_IDEAS_COUNT[length][0] + 1))
     assert {chapter for _, _, chapter in ideas} <= set(SUMMARY_POSITIONS)
     assert job.status == "done"
     assert job.stage == "reduce"
@@ -162,25 +187,23 @@ async def test_reduce_step_gets_the_chapter_notes_and_the_choices(
 ) -> None:
     seen: dict[str, Any] = {}
 
-    async def write(title: str, chapters: tuple[ChapterForSummary, ...], **kwargs: Any):
-        seen.update(kwargs, title=title, chapters=chapters)
-        return await fake_write_book_summary(title, chapters, **kwargs)
+    async def write(book: BookForSummary, **kwargs: Any) -> BookSummaryDraft:
+        seen.update(kwargs, book=book)
+        return await fake_write_book_summary(book, **kwargs)
 
     use_summary(monkeypatch, write)
     summary, job = await request_summary(session, ready_book, length="15min", language="en")
     await generate_summary(ctx, str(job.id))
 
-    rows = await session.scalars(
-        select(Chapter).where(Chapter.book_id == ready_book.id).order_by(Chapter.position)
-    )
-    with_notes = [chapter for chapter in rows if chapter.notes]
-    assert seen["title"] == ready_book.title
-    assert seen["chapters"] == tuple(
-        ChapterForSummary(c.position, c.title, c.notes or "") for c in with_notes
-    )
+    expected = await book_for_summary(session, ready_book)
+    assert [chapter.position for chapter in expected.chapters] == SUMMARY_POSITIONS
+    assert seen["book"] == expected
     assert seen["length"] == "15min"
     assert seen["language"] == "en"
-    assert seen["model"] == tasks.get_settings().llm_model_strong
+    settings = tasks.get_settings()
+    assert seen["model"] == settings.llm_model_strong
+    assert seen["budget_tokens"] == settings.notes_budget_tokens
+    assert seen["context_tokens"] == settings.llm_context_tokens
 
 
 async def test_ready_summary_is_not_written_again(
@@ -211,35 +234,21 @@ async def test_ready_summary_is_not_written_again(
     assert second.status == "done"
 
 
-async def test_invalid_result_is_tried_once_more(
+async def test_invalid_summary_fails_the_summary_but_not_the_book(
     ctx: dict[str, Any], session: AsyncSession, ready_book: Book, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    good = await valid_draft(ready_book)
-    write, calls = returning(dataclasses.replace(good, overview=""), good)
-    use_summary(monkeypatch, write)
-    summary, job = await request_summary(session, ready_book)
-
-    await generate_summary(ctx, str(job.id))
-    await refresh(session, summary, job)
-
-    assert len(calls) == 2
-    assert summary.status == "ready"
-    assert job.status == "done"
-
-
-async def test_invalid_result_twice_fails_the_summary_but_not_the_book(
-    ctx: dict[str, Any], session: AsyncSession, ready_book: Book, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    bad = dataclasses.replace(await valid_draft(ready_book), chapters=())
-    write, calls = returning(bad, bad)
+    # The reduce step has already asked the model twice (app.pipeline.summary, rule 1 for the
+    # caller), so the worker does not call it again.
+    write, calls = returning(SummaryError(["summary: no summary for chapters [2]"]))
     use_summary(monkeypatch, write)
     summary, job = await request_summary(session, ready_book)
 
     await generate_summary(ctx, str(job.id))
     await refresh(session, summary, job, ready_book)
 
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert job.status == "failed"
+    assert job.attempts == 1
     assert job.error_code == "SUMMARY_INVALID"
     assert job.error_message == SUMMARY_INVALID_MESSAGE
     assert summary.status == "failed"
@@ -247,22 +256,86 @@ async def test_invalid_result_twice_fails_the_summary_but_not_the_book(
     assert ready_book.status == "ready"
 
 
-async def test_key_idea_of_an_unknown_chapter_is_dropped(
+async def test_summary_with_warnings_is_stored_and_the_warnings_are_logged(
     ctx: dict[str, Any], session: AsyncSession, ready_book: Book, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    good = await valid_draft(ready_book)
-    # Chapter 5 exists but has no notes (back matter), chapter 99 does not exist.
-    ideas = (KeyIdeaDraft("From chapter 5.", 5), KeyIdeaDraft("From nowhere.", 99))
-    write, _ = returning(dataclasses.replace(good, key_ideas=ideas + good.key_ideas))
+    # A length outside 15 % of the target and a discarded key idea do not fail a summary
+    # (rule 3 for the caller, FR-009): the reduce step reports them as warnings.
+    draft = dataclasses.replace(
+        await valid_draft(session, ready_book),
+        word_count=700,
+        warnings=("the summary has 700 words; the target is 1100 (935-1265)",),
+    )
+    write, _ = returning(draft)
     use_summary(monkeypatch, write)
     summary, job = await request_summary(session, ready_book)
+    # Recorded here and not with caplog: the migrations of the test database configure logging
+    # from alembic.ini, which switches the loggers that already exist off.
+    logged: list[str] = []
+    monkeypatch.setattr(
+        tasks.logger, "warning", lambda message, *args: logged.append(message % args)
+    )
 
     await generate_summary(ctx, str(job.id))
-    await refresh(session, summary)
+    await refresh(session, summary, job)
 
-    ideas_stored = await stored_key_ideas(session, summary)
-    assert [text for _, text, _ in ideas_stored] == [idea.text for idea in good.key_ideas]
-    assert [position for position, _, _ in ideas_stored] == list(range(1, len(good.key_ideas) + 1))
+    assert summary.status == "ready"
+    assert summary.word_count == 700
+    assert job.status == "done"
+    assert any("the summary has 700 words" in line for line in logged)
+
+
+async def test_real_reduce_step_with_a_fake_model(
+    ctx: dict[str, Any], session: AsyncSession, ready_book: Book, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default (BOOKCRUNCH_SUMMARY not set): Track A's write_book_summary, here with a model
+    that answers with a valid summary and one key idea of a chapter that does not exist."""
+    monkeypatch.delenv("BOOKCRUNCH_SUMMARY")
+    plan = allocate_words(await book_for_summary(session, ready_book), "5min")
+    answer = {
+        "overview": words(plan.overview),
+        "chapters": [
+            {"chapter_position": position, "content": words(count, f"chapter{position}")}
+            for position, count in plan.chapters.items()
+        ],
+        "key_ideas": [{"text": "From nowhere.", "chapter_position": 99}]
+        + [
+            {"text": words(plan.key_ideas // 5, f"idea{n}"), "chapter_position": position}
+            for n, position in enumerate([1, 2, 3, 4, 2], start=1)
+        ],
+    }
+    llm = FakeLLMClient([json.dumps(answer)])
+    made_for: list[tuple[Any, Any]] = []
+
+    def make_llm_client(_session_factory: Any, book_id: Any, job_id: Any) -> LLMClient:
+        made_for.append((book_id, job_id))
+        return llm
+
+    monkeypatch.setattr(tasks, "make_llm_client", make_llm_client)
+    summary, job = await request_summary(session, ready_book, length="5min", language="en")
+
+    await generate_summary(ctx, str(job.id))
+    await refresh(session, summary, job)
+
+    strong = tasks.get_settings().llm_model_strong
+    assert job.status == "done"
+    assert summary.status == "ready"
+    assert summary.model == strong
+    assert summary.overview == words(plan.overview)
+    assert summary.word_count == plan.overview + sum(plan.chapters.values()) + 5 * (
+        plan.key_ideas // 5
+    )
+    assert await stored_chapter_positions(session, summary) == SUMMARY_POSITIONS
+    ideas = await stored_key_ideas(session, summary)
+    assert [(position, chapter) for position, _, chapter in ideas] == [
+        (1, 1),
+        (2, 2),
+        (3, 3),
+        (4, 4),
+        (5, 2),
+    ]  # the idea of chapter 99 is dropped and the positions have no gap
+    assert made_for == [(ready_book.id, job.id)]  # usage and the cost limit count for this book
+    assert [(call.step, call.model) for call in llm.calls] == [(UsageStep.REDUCE, strong)]
 
 
 async def test_book_without_chapter_notes_fails(
@@ -358,7 +431,7 @@ async def test_bug_in_the_reduce_step_fails_at_once(
 async def test_summary_that_takes_too_long_fails(
     ctx: dict[str, Any], session: AsyncSession, ready_book: Book, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def slow(*_args: Any, **_kwargs: Any) -> SummaryDraft:
+    async def slow(*_args: Any, **_kwargs: Any) -> BookSummaryDraft:
         await asyncio.sleep(5)
         raise AssertionError("not reached")
 
@@ -418,7 +491,7 @@ async def test_newer_job_arriving_during_the_call_wins(
 ) -> None:
     summary, old = await request_summary(session, ready_book)
 
-    async def write(*args: Any, **kwargs: Any) -> SummaryDraft:
+    async def write(*args: Any, **kwargs: Any) -> BookSummaryDraft:
         await newer_job(session, old)  # the user asked again while the model was writing
         return await fake_write_book_summary(*args, **kwargs)
 

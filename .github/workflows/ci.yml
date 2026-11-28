@@ -43,6 +43,8 @@ jobs:
           ruff format --check .
       - name: Parser contract (required on every pull request)
         run: pytest tests/parsing/test_contract.py
+      - name: Pipeline contract (required on every pull request)
+        run: pytest tests/pipeline/test_contract.py
       - name: All tests
         run: pytest
 

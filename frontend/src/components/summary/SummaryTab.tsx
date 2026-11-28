@@ -1,6 +1,5 @@
 "use client";
 
-import { Loader2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { OptionGroup } from "@/components/summary/OptionGroup";
@@ -58,8 +57,9 @@ function generationFailed(message: string): View {
 
 /** What the summary job is doing, in words for the user. The API names its only stage "reduce"
  *  and reports 0 % until it is done: the summary is one LLM call, with nothing to measure on the
- *  way. So the tab shows neither. A bar that stays at 0 % for minutes looks stuck, and the name
- *  of a pipeline step tells the user nothing. */
+ *  way. So the tab shows neither: the state in words, and a bar that moves without claiming a
+ *  percentage. A bar that stays at 0 % for minutes looks stuck, and the name of a pipeline step
+ *  tells the user nothing. */
 function jobLabel(job: ActiveJob | null): string {
   return job?.status === "running" ? "Writing the summary" : "Waiting in the queue";
 }
@@ -196,12 +196,18 @@ function SummaryFor(choice: Choice) {
           <h2 id="summary-generating" className="text-base font-medium">
             Generating the summary
           </h2>
-          <p className="flex items-center gap-2 text-sm">
-            {/* Shows that something is happening; it stands still for users who asked for
-                less motion. */}
-            <Loader2Icon aria-hidden="true" className="size-4 motion-safe:animate-spin" />
-            <span aria-live="polite">{jobLabel(view.job)}</span>
+          <p className="text-sm" aria-live="polite">
+            {jobLabel(view.job)}
           </p>
+          {/* A progress bar without a value is "busy, amount unknown" to a screen reader too.
+              For users who asked for less motion it is a still, pale bar. */}
+          <div
+            role="progressbar"
+            aria-label="Generating the summary"
+            className="relative h-2 w-full overflow-hidden rounded-full bg-white"
+          >
+            <div className="bg-primary motion-safe:animate-indeterminate absolute inset-y-0 left-0 w-1/3 rounded-full motion-reduce:w-full motion-reduce:opacity-30" />
+          </div>
           <p className="text-muted-foreground text-sm">
             This can take a few minutes. You can leave this page. The summary is saved when it is
             finished.

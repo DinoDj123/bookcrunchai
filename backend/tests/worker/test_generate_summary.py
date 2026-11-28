@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import Book, Chapter, ChapterSummary, Job, KeyIdea, Summary
 from app.llm.base import LLMError, LLMErrorCode
 from app.worker import tasks
-from app.worker.jobs import GENERIC_ERROR_MESSAGE, MAX_TRIES
+from app.worker.jobs import MAX_TRIES
 from app.worker.pipeline_draft import (
     KEY_IDEA_RANGE,
     TARGET_WORDS,
@@ -30,6 +30,7 @@ from app.worker.tasks import (
     COST_LIMIT_MESSAGE,
     LLM_UNAVAILABLE_MESSAGE,
     STALE_AFTER_SECONDS,
+    SUMMARY_ERROR_MESSAGE,
     SUMMARY_INVALID_MESSAGE,
     SUMMARY_TIMEOUT_MESSAGE,
     fail_stale_jobs,
@@ -277,6 +278,7 @@ async def test_book_without_chapter_notes_fails(
 
     assert job.status == "failed"
     assert job.error_code == "NO_CHAPTER_NOTES"
+    assert job.error_message == SUMMARY_ERROR_MESSAGE  # about the summary, not the book
     assert summary.status == "failed"
 
 
@@ -349,7 +351,7 @@ async def test_bug_in_the_reduce_step_fails_at_once(
 
     assert len(calls) == 1
     assert job.error_code == "SUMMARY_INTERNAL_ERROR"
-    assert job.error_message == GENERIC_ERROR_MESSAGE
+    assert job.error_message == SUMMARY_ERROR_MESSAGE
     assert summary.status == "failed"
 
 
@@ -460,8 +462,23 @@ async def test_stale_summary_job_fails_its_summary_and_not_the_book(
     await refresh(session, summary, job, ready_book)
 
     assert job.status == "failed"
+    assert job.error_message == SUMMARY_ERROR_MESSAGE
     assert summary.status == "failed"
     assert ready_book.status == "ready"
+
+
+async def test_summary_job_with_no_tries_left_fails_with_the_summary_message(
+    ctx: dict[str, Any], session: AsyncSession, ready_book: Book
+) -> None:
+    summary, job = await request_summary(session, ready_book)
+
+    # One try more than MAX_TRIES: the earlier ones died with the worker (app.worker.jobs).
+    await generate_summary(ctx | {"job_try": MAX_TRIES + 1}, str(job.id))
+    await refresh(session, summary, job)
+
+    assert (job.status, job.error_code) == ("failed", "INTERNAL_ERROR")
+    assert job.error_message == SUMMARY_ERROR_MESSAGE
+    assert summary.status == "failed"
 
 
 def test_worker_runs_generate_summary() -> None:

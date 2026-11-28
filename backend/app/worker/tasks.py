@@ -134,6 +134,9 @@ COST_LIMIT_MESSAGE = "This book has reached its cost limit for AI processing."
 LLM_UNAVAILABLE_MESSAGE = "The AI service is not available at the moment. Please try again later."
 SUMMARY_INVALID_MESSAGE = "The AI did not produce a usable summary. Please try again."
 SUMMARY_TIMEOUT_MESSAGE = "The AI took too long to write the summary. Please try again later."
+# For a summary job that failed for a reason the user can do nothing about. The generic message
+# of app.worker.jobs speaks of processing the book, but the book is fine and stays ready.
+SUMMARY_ERROR_MESSAGE = "Something went wrong while writing the summary. Please try again."
 
 # FR-008: a result that fails validation gets one more call, then the summary fails.
 SUMMARY_ATTEMPTS = 2
@@ -561,7 +564,12 @@ async def _save_summary(
 async def _fail_summary(session: AsyncSession, job: Job) -> None:
     """run_job's on_failure for generate_summary: the summary fails with its job, in the same
     transaction. A new POST for the same length and language starts it again. An old job that
-    fails leaves alone a summary that a newer job has taken over."""
+    fails leaves alone a summary that a newer job has taken over.
+
+    Every failed summary job passes here (a failure of the task, the last try, a stale job), so
+    this is also where the generic message about the book is replaced by one about the summary."""
+    if job.error_message == GENERIC_ERROR_MESSAGE:
+        job.error_message = SUMMARY_ERROR_MESSAGE
     summary_id = _summary_id(job)
     summary = await session.get(Summary, summary_id) if summary_id else None
     if summary is not None and not await _is_superseded(session, summary, job):

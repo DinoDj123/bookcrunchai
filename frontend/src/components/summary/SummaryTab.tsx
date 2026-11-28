@@ -1,13 +1,12 @@
 "use client";
 
+import { Loader2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { stageLabel } from "@/components/book/ProcessingStatus";
 import { OptionGroup } from "@/components/summary/OptionGroup";
 import { SummaryView } from "@/components/summary/SummaryView";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, errorMessage } from "@/lib/api";
 import { type ActiveJob, getJob, POLL_INTERVAL_MS } from "@/lib/books";
@@ -55,6 +54,14 @@ function loadFailed(error: unknown): View {
 
 function generationFailed(message: string): View {
   return { kind: "failed", title: "The summary was not generated", message, again: "generate" };
+}
+
+/** What the summary job is doing, in words for the user. The API names its only stage "reduce"
+ *  and reports 0 % until it is done: the summary is one LLM call, with nothing to measure on the
+ *  way. So the tab shows neither. A bar that stays at 0 % for minutes looks stuck, and the name
+ *  of a pipeline step tells the user nothing. */
+function jobLabel(job: ActiveJob | null): string {
+  return job?.status === "running" ? "Writing the summary" : "Waiting in the queue";
 }
 
 /** Get or generate (POST): the stored summary, or the job that is generating it. */
@@ -189,17 +196,15 @@ function SummaryFor(choice: Choice) {
           <h2 id="summary-generating" className="text-base font-medium">
             Generating the summary
           </h2>
-          <div className="flex items-baseline justify-between gap-3 text-sm">
-            <span aria-live="polite">{stageLabel(view.job)}</span>
-            <span className="tabular-nums">{view.job?.progress ?? 0}%</span>
-          </div>
-          <Progress
-            value={view.job?.progress ?? 0}
-            aria-label="Summary progress"
-            className="h-2 bg-white"
-          />
+          <p className="flex items-center gap-2 text-sm">
+            {/* Shows that something is happening; it stands still for users who asked for
+                less motion. */}
+            <Loader2Icon aria-hidden="true" className="size-4 motion-safe:animate-spin" />
+            <span aria-live="polite">{jobLabel(view.job)}</span>
+          </p>
           <p className="text-muted-foreground text-sm">
-            You can leave this page. The summary is saved when it is finished.
+            This can take a few minutes. You can leave this page. The summary is saved when it is
+            finished.
           </p>
         </section>
       );

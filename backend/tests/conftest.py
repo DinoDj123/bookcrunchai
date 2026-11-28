@@ -27,6 +27,14 @@ TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 
 
+@pytest.fixture(autouse=True)
+def fake_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker's chunker and chapter notes are the fakes in every test that does not choose
+    otherwise: the defaults are the real ones, and the real notes call the model."""
+    monkeypatch.setenv("BOOKCRUNCH_CHUNKER", "fake")
+    monkeypatch.setenv("BOOKCRUNCH_NOTES", "fake")
+
+
 @pytest.fixture(scope="session")
 def alembic_config() -> Config:
     """Alembic pointed at the test database; skips every test that uses it when none is set."""

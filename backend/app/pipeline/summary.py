@@ -8,11 +8,23 @@ goes to the overview, 10 % to the key ideas and 80 % to the chapter summaries, s
 to the chapters' word counts with at least MIN_CHAPTER_WORDS each (allocate_words()). Every request
 names the number of words for every chapter it covers.
 
-Requests. If the table of contents and all notes fit budget_tokens together with the prompt, one
-request returns the whole summary (prompt book_summary). Otherwise the chapters are cut into groups
-of consecutive chapters that each fit the budget; the groups are summarised in parallel
-(summary_group) and one more request writes the overview and the key ideas from the table of
-contents and the chapter summaries (summary_final). Every request is UsageStep.REDUCE.
+Size of a request. Both the input and the output of every request are limited:
+  - the output to MAX_OUTPUT_WORDS_PER_CALL words (max_tokens = words x 2 + 200), because small
+    models often cut off or break a long JSON answer;
+  - the input to min(budget_tokens, context_tokens - max_tokens - CONTEXT_MARGIN_TOKENS), so that
+    the prompt and the longest allowed answer fit the model's context (8,192 tokens by default).
+    RETRY_RESERVE_TOKENS of the input are kept free for the list of problems of a second try.
+
+Requests. If the whole summary fits one request (input and output), one request returns it
+(prompt book_summary): a 5-minute summary of a short book. Otherwise the chapters are cut into
+groups of consecutive chapters; a group is closed when one more chapter would take it over its
+input budget or would take its chapters' target words over MAX_OUTPUT_WORDS_PER_CALL. The groups
+are summarised in parallel (summary_group) and one more request writes the overview and the key
+ideas from the table of contents and the chapter summaries (summary_final); its output, about 20 %
+of the target, is always below the limit; if its input does not fit, the chapter summaries are
+shortened in that prompt only (final_prompt_within()). A 15-minute summary is always made in
+groups. A chapter whose own target is over the limit gets a group of its own and keeps its target:
+its words are not cut, only that request is longer. Every request is UsageStep.REDUCE.
 
 Checks. An answer is JSON checked with a Pydantic model. Hard problems: no valid JSON or wrong
 structure, a chapter without its summary, a summary of a chapter that is not asked for or given
@@ -21,8 +33,17 @@ key ideas of unknown chapters are discarded (FR-009: such an idea is dropped, it
 summary). Soft problem: the length of the answer is outside +-15 % of its target.
 An answer with any problem is asked for once more with the list of problems. If the second answer
 still has a hard problem, SummaryError is raised (or the first answer is kept if it had only soft
-problems). A total length outside +-15 % of the target is accepted and reported in warnings.
-LLMError from the client is passed on unchanged.
+problems). LLMError from the client is passed on unchanged.
+
+Rules for the caller (the worker):
+  1. Validation and the one retry happen only here. The caller does not validate the draft again
+     and does not call again because of an invalid answer; it retries only an LLMError with
+     retryable=True (through run_job). SummaryError means two invalid answers: fail the job.
+  2. A chapter with notes but without a summary is a hard problem: retried once, then
+     SummaryError. Every chapter of the book gets a summary, and key ideas link to chapters.
+  3. A total length outside +-15 % of the target is a soft problem: the summary is accepted and
+     the deviation is in warnings (to be logged). This also covers a 15-minute summary of a book
+     too short to fill it.
 """
 
 from __future__ import annotations
@@ -61,9 +82,20 @@ LENGTH_TOLERANCE = 0.15  # FR-008: +-15 %
 TOKENS_PER_WORD = 2
 MAX_TOKENS_MARGIN = 200
 
-# Room kept in every request for the list of problems that the second try appends.
+# The longest answer one request may be asked for (about 2,400 tokens with max_tokens below): the
+# whole 5-minute summary. Small models cut off or break longer JSON answers.
+MAX_OUTPUT_WORDS_PER_CALL = 1100
+
+# Context of the model in tokens; the input of a request is limited so that the input, the longest
+# allowed answer and a margin for the error of estimate_tokens() fit it.
+DEFAULT_CONTEXT_TOKENS = 8192
+CONTEXT_MARGIN_TOKENS = 300
+
+# Room kept in every request for the list of problems that the second try appends. The list is
+# shortened to stay inside it (MAX_LISTED_PROBLEMS of at most MAX_PROBLEM_CHARS each).
 RETRY_RESERVE_TOKENS = 300
-MAX_LISTED_PROBLEMS = 10
+MAX_LISTED_PROBLEMS = 5
+MAX_PROBLEM_CHARS = 200
 
 LANGUAGE_INSTRUCTIONS: dict[str, str] = {
     "en": "Write every text field in English.",
@@ -73,7 +105,7 @@ LANGUAGE_INSTRUCTIONS: dict[str, str] = {
     ),
 }
 
-CYRILLIC = re.compile("[Ѐ-ӿ]")
+CYRILLIC = re.compile("[\u0400-\u04ff]")
 CODE_FENCE = re.compile(r"^\s*```[^\n]*$", re.MULTILINE)
 
 
@@ -159,7 +191,11 @@ async def write_book_summary(
     llm: LLMClient,
     model: str,
     budget_tokens: int,
+    context_tokens: int = DEFAULT_CONTEXT_TOKENS,
 ) -> BookSummaryDraft:
+    """budget_tokens is the input budget of one request (NOTES_BUDGET_TOKENS); context_tokens is
+    the model's context. Raises SummaryError after two invalid answers to one request and passes
+    LLMError on unchanged."""
     if length not in TARGET_WORDS:
         raise ValueError(f"unknown summary length {length!r}")
     if language not in LANGUAGE_INSTRUCTIONS:
@@ -171,26 +207,27 @@ async def write_book_summary(
     chapters: dict[int, str] = {}
 
     whole = request.render_whole()
-    if _tokens(*whole) + RETRY_RESERVE_TOKENS <= budget_tokens:
+    limits = _Limits(budget_tokens=budget_tokens, context_tokens=context_tokens)
+    if plan.total <= MAX_OUTPUT_WORDS_PER_CALL and limits.fits(_tokens(*whole), plan.total):
         answer = await _ask(
             llm,
             model,
             whole,
-            max_tokens=_max_tokens(plan.total),
+            max_tokens=max_tokens_for(plan.total),
             check=lambda text: _check_whole(text, request),
             what="summary",
         )
         overview, chapters, ideas = answer.overview, answer.chapters, answer.key_ideas
         warnings += answer.warnings
     else:
-        groups = split_into_groups(book.chapters, budget_tokens=budget_tokens, request=request)
+        groups = split_into_groups(book.chapters, limits=limits, request=request)
         count = len(groups)
         group_answers = await _gather_or_cancel(
             _ask(
                 llm,
                 model,
                 request.render_group(group, number, count),
-                max_tokens=_max_tokens(sum(plan.chapters[c.position] for c in group)),
+                max_tokens=max_tokens_for(sum(plan.chapters[c.position] for c in group)),
                 check=lambda text, group=group: _check_group(text, request, group),
                 what=f"group {number} of {count}",
             )
@@ -199,11 +236,14 @@ async def write_book_summary(
         for group_answer in group_answers:
             chapters.update(group_answer.chapters)
             warnings += group_answer.warnings
+        final_prompt, shortened = final_prompt_within(request, chapters, limits)
+        if shortened:
+            warnings.append(shortened)
         final = await _ask(
             llm,
             model,
-            request.render_final(chapters),
-            max_tokens=_max_tokens(plan.overview + plan.key_ideas),
+            final_prompt,
+            max_tokens=max_tokens_for(plan.overview + plan.key_ideas),
             check=lambda text: _check_final(text, request),
             what="overview and key ideas",
         )
@@ -284,8 +324,22 @@ def _length_problem(what: str, words: int, target: int) -> str:
     return f"{what} has {words} words; the target is {target} ({low}-{high})"
 
 
-def _max_tokens(words: int) -> int:
+def max_tokens_for(words: int) -> int:
     return words * TOKENS_PER_WORD + MAX_TOKENS_MARGIN
+
+
+@dataclass(frozen=True, slots=True)
+class _Limits:
+    budget_tokens: int
+    context_tokens: int
+
+    def input_budget(self, output_words: int) -> int:
+        """Input tokens allowed for a request whose answer is output_words long."""
+        room = self.context_tokens - max_tokens_for(output_words) - CONTEXT_MARGIN_TOKENS
+        return min(self.budget_tokens, room)
+
+    def fits(self, input_tokens: int, output_words: int) -> bool:
+        return input_tokens + RETRY_RESERVE_TOKENS <= self.input_budget(output_words)
 
 
 # --------------------------------------------------------------------------- prompts
@@ -362,6 +416,39 @@ class _Request:
         return _tokens(system, user)
 
 
+def final_prompt_within(
+    request: _Request, summaries: dict[int, str], limits: _Limits
+) -> tuple[tuple[str, str], str | None]:
+    """The final prompt, and a warning if it had to be shortened to fit the limits.
+
+    The chapter summaries are about 80 % of the target, so for a 15-minute summary of a book with
+    many chapters they can be too long for one request of a small context. Then every chapter
+    summary is cut to the same share of its words (90 %, 80 % ... 10 %, at least
+    MIN_CHAPTER_WORDS) in this prompt only; the stored chapter summaries stay whole. If even 10 %
+    does not fit, that prompt is sent anyway."""
+    output = request.plan.overview + request.plan.key_ideas
+    prompt = request.render_final(summaries)
+    if limits.fits(_tokens(*prompt), output):
+        return prompt, None
+    for tenths in range(9, 0, -1):
+        cut = {
+            position: _first_words(text, max(MIN_CHAPTER_WORDS, count_words(text) * tenths // 10))
+            for position, text in summaries.items()
+        }
+        prompt = request.render_final(cut)
+        if limits.fits(_tokens(*prompt), output):
+            break
+    return prompt, (
+        f"the overview and key ideas were written from the first {tenths * 10} % of every "
+        "chapter summary, to fit the model's context"
+    )
+
+
+def _first_words(text: str, count: int) -> str:
+    words = text.split()
+    return text if len(words) <= count else " ".join(words[:count]) + " ..."
+
+
 def _block(tag: str, position: int, text: str) -> str:
     # A closing tag inside the text would end the block early; it is broken up instead.
     safe = text.replace(f"</{tag}>", f"</ {tag}>")
@@ -377,28 +464,32 @@ def _tokens(system: str, user: str) -> int:
 
 
 def split_into_groups(
-    chapters: tuple[ChapterNotes, ...], *, budget_tokens: int, request: _Request
+    chapters: tuple[ChapterNotes, ...], *, limits: _Limits, request: _Request
 ) -> list[tuple[ChapterNotes, ...]]:
-    """Consecutive chapters, as many per group as fit budget_tokens together with the prompt and
-    the retry reserve. A chapter costs its table of contents line and its notes block, plus two
-    tokens for the line breaks that join them, which is never less than what they add to the
-    rendered prompt. A chapter too big on its own still gets a group (notes have at most 500
-    words, so with the default budget that cannot happen)."""
-    overhead = request.group_overhead_tokens() + RETRY_RESERVE_TOKENS
+    """Consecutive chapters. A group is closed when one more chapter would take its input over
+    limits.input_budget() for its output (with the retry reserve) or its target words over
+    MAX_OUTPUT_WORDS_PER_CALL. A chapter costs its table of contents line and its notes block,
+    plus two tokens for the line breaks that join them, which is never less than what they add
+    to the rendered prompt. A chapter too big on its own (input or output) still gets a group of
+    its own and keeps its target words."""
+    overhead = request.group_overhead_tokens()
     groups: list[tuple[ChapterNotes, ...]] = []
     current: list[ChapterNotes] = []
-    used = overhead
+    used, words = overhead, 0
     for chapter in chapters:
         cost = (
             estimate_tokens(request.contents_line(chapter))
             + estimate_tokens(_block("notes", chapter.position, chapter.notes))
             + 2
         )
-        if current and used + cost > budget_tokens:
+        target = request.plan.chapters[chapter.position]
+        too_long = words + target > MAX_OUTPUT_WORDS_PER_CALL
+        if current and (too_long or not limits.fits(used + cost, words + target)):
             groups.append(tuple(current))
-            current, used = [], overhead
+            current, used, words = [], overhead, 0
         current.append(chapter)
         used += cost
+        words += target
     if current:
         groups.append(tuple(current))
     return groups
@@ -576,7 +667,8 @@ def _check_final(text: str, request: _Request) -> _Checked:
 
 
 def _retry_message(problems: list[str]) -> str:
-    listed = problems[:MAX_LISTED_PROBLEMS]
+    """At most RETRY_RESERVE_TOKENS long, whatever the problems are."""
+    listed = [_shorten(problem) for problem in problems[:MAX_LISTED_PROBLEMS]]
     more = len(problems) - len(listed)
     lines = "\n".join(f"- {problem}" for problem in listed)
     if more:
@@ -586,6 +678,12 @@ def _retry_message(problems: list[str]) -> str:
         f"{lines}\n"
         "Answer again with the corrected JSON object only."
     )
+
+
+def _shorten(problem: str) -> str:
+    if len(problem) <= MAX_PROBLEM_CHARS:
+        return problem
+    return problem[: MAX_PROBLEM_CHARS - 3] + "..."
 
 
 async def _ask(

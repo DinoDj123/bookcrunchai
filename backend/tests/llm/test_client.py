@@ -341,6 +341,37 @@ async def test_gives_up_after_three_attempts_with_a_retryable_error(
     assert await usage_rows(session, book) == []
 
 
+async def test_answer_broken_off_by_the_provider_is_asked_for_again(
+    session: AsyncSession, session_factory: async_sessionmaker[AsyncSession], book: Book
+) -> None:
+    """Seen with OpenRouter on 29.11.2026: the provider failed in the middle of the answer, and
+    the server still answered 200, with the text so far and finish_reason "error"."""
+    broken = completion("The prince must", finish_reason="error", input_tokens=0, output_tokens=0)
+    sdk = FakeSdk([broken, completion("The prince must study war.")])
+    sleeps = Sleeps()
+
+    result = await complete(make_client(sdk, session_factory, book, sleep=sleeps))
+
+    assert result.text == "The prince must study war."
+    assert len(sdk.requests) == 2
+    assert sleeps.delays == [2]
+    assert len(await usage_rows(session, book)) == 1
+
+
+async def test_gives_up_when_every_answer_is_broken_off(
+    session: AsyncSession, session_factory: async_sessionmaker[AsyncSession], book: Book
+) -> None:
+    broken = completion("The prince must", finish_reason="error", input_tokens=0, output_tokens=0)
+    sdk = FakeSdk([broken, broken, broken])
+
+    with pytest.raises(LLMError) as raised:
+        await complete(make_client(sdk, session_factory, book))
+
+    assert raised.value.code == LLMErrorCode.LLM_UNAVAILABLE
+    assert raised.value.retryable is True
+    assert len(sdk.requests) == 3
+
+
 @pytest.mark.parametrize("status", [400, 401, 404])
 async def test_rejected_request_is_not_retried(
     session_factory: async_sessionmaker[AsyncSession], book: Book, status: int

@@ -7,8 +7,8 @@ with a configurable base URL, and the provider and the models are configuration 
 
 One client object belongs to one book and one job. For every call it:
 1. checks that the book has not reached its cost limit (FR-017),
-2. calls the API, up to MAX_ATTEMPTS times on rate limits, server errors and timeouts
-   (specification 4.5),
+2. calls the API, up to MAX_ATTEMPTS times on rate limits, server errors, timeouts and answers
+   that the provider broke off (specification 4.5),
 3. writes one llm_usage row in its own short transaction (FR-013), so the cost stays recorded even
    if the job fails later.
 
@@ -40,6 +40,9 @@ MAX_RETRY_AFTER_SECONDS: float = 30
 # Reasoning models (Qwen 3, DeepSeek R1) served by some servers put their thinking in the answer
 # text, before the answer, inside these tags.
 THINKING = re.compile(r"^\s*<think>.*?</think>\s*", re.DOTALL)
+# OpenRouter answers 200 when its provider fails in the middle of an answer: the text written so
+# far, with this finish reason. Such an answer is never used; it is asked for again, like a 5xx.
+BROKEN_OFF = "error"
 
 logger = logging.getLogger(__name__)
 
@@ -133,8 +136,9 @@ class OpenAICompatibleLLMClient:
     ) -> Any:  # openai.types.chat.ChatCompletion
         for attempt in range(1, MAX_ATTEMPTS + 1):
             retry_after: float | None = None
+            failure: Exception
             try:
-                return await self._sdk.chat.completions.create(
+                response = await self._sdk.chat.completions.create(
                     model=model,
                     # max_tokens, not max_completion_tokens: it is the one every
                     # OpenAI-compatible server understands.
@@ -144,8 +148,11 @@ class OpenAICompatibleLLMClient:
                         {"role": "user", "content": user},
                     ],
                 )
+                if not _broken_off(response):
+                    return response
+                failure = RuntimeError("the provider broke the answer off before its end")
             except openai.RateLimitError as error:  # 429
-                failure: Exception = error
+                failure = error
                 retry_after = _retry_after_seconds(error)
             except openai.APIStatusError as error:
                 if error.status_code < 500:
@@ -195,6 +202,10 @@ class OpenAICompatibleLLMClient:
                 )
             )
             await session.commit()
+
+
+def _broken_off(response: Any) -> bool:
+    return any(choice.finish_reason == BROKEN_OFF for choice in response.choices or [])
 
 
 def _retry_after_seconds(error: openai.APIStatusError) -> float | None:

@@ -354,7 +354,7 @@ Reader and Student are two personas of the same technical role (an authenticated
 | **Title**        | Cost cap per book                                                                              |
 | **Description**  | Processing stops if the estimated cost of a book exceeds a configured limit.                   |
 | **Priority**     | Should Have                                                                                    |
-| **Input**        | Running job; configured limit (default to be set after the first cost measurements in Week 2). |
+| **Input**        | Running job; configured limit (BOOK_COST_LIMIT_USD, default 0.35 USD, set from the first cost measurements on 30.11.2026; Appendix D). |
 | **Processing**   | Before each LLM request the worker compares the cost recorded so far with the limit.           |
 | **Output**       | Job fails with the code COST_LIMIT_EXCEEDED; completed steps remain cached.                    |
 | **Dependencies** | FR-013                                                                                         |
@@ -586,7 +586,7 @@ The figures below are initial targets. They will be compared with measurements i
 
 - An answer to a question is returned in under 15 seconds (95th percentile).
 
-- Cost per book is measured and reported; a target value will be set after the first measurements.
+- Cost per book is measured and reported. First measurement (30.11.2026, Gemma 4 through OpenRouter): about 0.013 USD for a book of 47,600 words with chapter notes and one 5-minute summary. A target value follows when the final models are chosen.
 
 ## 4.2 Security
 
@@ -1454,6 +1454,7 @@ Significant decisions and the alternatives that were rejected.
 | Reduce over the input budget | Groups of consecutive chapters summarised in parallel, then one request for the overview and the key ideas from the chapter summaries | Cutting or shortening the notes to fit one request: later chapters would be summarised from less. A larger budget only for the reduce step: does not fit models with an 8K context. Summaries of summaries in several levels: more requests and more loss, not needed for books of this size. |
 | Output of one reduce request | At most 1,100 words (the whole 5-minute summary); the input is limited so that input and answer fit the context (8,192 tokens by default) | No limit: a 15-minute summary in one answer needs about 6,800 tokens and does not fit an 8K context, and small models break long JSON answers. 900 words: even a 5-minute summary of a short book would need two requests. |
 | Summary length | ±15 % is a soft rule: one retry, then accepted with a logged warning | A hard rule: a faithful summary would fail and be paid for again only because the model miscounted words. |
+| Cost cap per book (FR-017) | 0.35 USD by default. Measured on 30.11.2026 with Gemma 4 through OpenRouter at its listed prices: “The Prince” (47,600 words) used 53,946 input and 12,154 output tokens for the chapter notes (about 0.007 USD) and 0.005 to 0.008 USD for one 5-minute summary. Estimated from that: about 0.10 USD for the largest test book (125,900 words) with all four summaries, so the cap is about three times that. The cap is a fuse against a loop or a wrongly priced model; it counts everything a book ever cost. To be looked at again when the final models are chosen and when questions arrive (Week 3), because the questions of all readers of a demo book add to the same sum. | 2.00 USD (the temporary value): about 150 times the measured cost, so it would not stop anything in time. 0.50 USD: more room than the estimates need. 0.25 USD: a very large book (about 500,000 words, estimated at 0.30 USD with all four summaries) could stop half-way. |
 | Models             | Smaller model for chapter notes, stronger model for reduce and Q&A        | Strongest model everywhere: slower, and higher cost or rate-limit use for the step with the most tokens. To be revisited with the faithfulness results.                   |
 | LLM provider       | Open-weight models through the OpenAI-compatible Chat Completions API (OpenAI Python SDK with a configurable base URL): Ollama locally, a hosted provider for the demo | Claude API (versions 1.0–1.5): the mentors provide no key and asked for open-source models. A provider-specific SDK: ties the code to one provider whose free tier may not be enough. Running the model inside the worker (transformers, llama.cpp): a very large image, and Railway has no GPU. |
 | Citations          | Model returns chunk number and verbatim quote; backend verifies the quote | Trusting citations without checking: a wrong citation is worse than none. (The built-in citations feature of the Claude API, planned as an alternative, is no longer available with open-weight models.) |

@@ -30,10 +30,14 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
       const { book } = await uploadBook(file);
       onUploaded(book.id);
     } catch (caught) {
-      setUploading(false);
       toast.error(errorMessage(caught), {
         action: { label: "Retry", onClick: () => void upload(file) },
       });
+    } finally {
+      // Also after a successful upload: the library keeps its state while the book page is shown
+      // (cacheComponents in next.config.ts), so without this the area would still say
+      // "Uploading…" and refuse files when the user comes back.
+      setUploading(false);
     }
   }
 

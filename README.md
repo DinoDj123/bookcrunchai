@@ -326,9 +326,10 @@ deployed yet.
 
 Written as features land.
 
-- Registration is not rate-limited (the specification asks for limits on login, upload and
-  questions only).
 - The rate limit windows are fixed, so a client can send up to twice the limit around the moment
   a window ends. Uploads sent at the same moment can also go over the upload limit by a few,
   because the limit is checked before the upload and counted after it.
-- No frontend pages yet; the API is used through `/api/v1/docs` or curl.
+- With a free LLM provider a book can fail within a minute with "The AI service is not available
+  at the moment": a call is tried 3 times within 6 seconds and a job 3 times within about 15
+  seconds, while a provider's limit or overload often lasts longer. Notes that are already written
+  are kept, so pressing Retry continues with the remaining chapters (issue #33).

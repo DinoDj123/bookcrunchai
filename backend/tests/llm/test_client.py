@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import Book, Job, LlmUsage, UsageStep
 from app.llm import LLMError, LLMErrorCode
+from app.llm import client as client_module
 from app.llm.client import OpenAICompatibleLLMClient
 from app.llm.pricing import ModelPrice
 from tests.llm.conftest import FakeSdk, completion, status_error, timeout_error
@@ -339,6 +340,71 @@ async def test_gives_up_after_three_attempts_with_a_retryable_error(
     assert len(sdk.requests) == 3
     assert sleeps.delays == [2, 4]  # no waiting after the last attempt
     assert await usage_rows(session, book) == []
+
+
+async def test_answer_broken_off_by_the_provider_is_asked_for_again(
+    session: AsyncSession, session_factory: async_sessionmaker[AsyncSession], book: Book
+) -> None:
+    """Seen with OpenRouter on 29.11.2026: the provider failed in the middle of the answer, and
+    the server still answered 200, with the text so far and finish_reason "error"."""
+    broken = completion("The prince must", finish_reason="error", input_tokens=0, output_tokens=0)
+    sdk = FakeSdk([broken, completion("The prince must study war.")])
+    sleeps = Sleeps()
+
+    result = await complete(make_client(sdk, session_factory, book, sleep=sleeps))
+
+    assert result.text == "The prince must study war."
+    assert len(sdk.requests) == 2
+    assert sleeps.delays == [2]
+    assert len(await usage_rows(session, book)) == 1
+
+
+async def test_gives_up_when_every_answer_is_broken_off(
+    session: AsyncSession, session_factory: async_sessionmaker[AsyncSession], book: Book
+) -> None:
+    broken = completion("The prince must", finish_reason="error", input_tokens=0, output_tokens=0)
+    sdk = FakeSdk([broken, broken, broken])
+
+    with pytest.raises(LLMError) as raised:
+        await complete(make_client(sdk, session_factory, book))
+
+    assert raised.value.code == LLMErrorCode.LLM_UNAVAILABLE
+    assert raised.value.retryable is True
+    assert len(sdk.requests) == 3
+
+
+async def test_the_provider_s_own_words_are_in_the_error_and_in_the_log(
+    session_factory: async_sessionmaker[AsyncSession],
+    book: Book,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OpenRouter only says "Provider returned error"; which provider failed and why is in the
+    metadata of its answer. Without them a 429 or 503 in the worker log cannot be explained
+    (issue #33)."""
+    body = {
+        "message": "Provider returned error",
+        "code": 503,
+        "metadata": {
+            # As Google AI Studio sent it through OpenRouter: JSON over several lines.
+            "raw": '{\n  "error": {\n    "message": "This model is experiencing high demand."\n}}',
+            "provider_name": "Google AI Studio",
+        },
+    }
+    sdk = FakeSdk([status_error(503, body=body)] * 3)
+    # Recorded here and not with caplog: the migrations of the test database configure logging
+    # from alembic.ini, which switches the loggers that already exist off.
+    logged: list[str] = []
+    monkeypatch.setattr(
+        client_module.logger, "warning", lambda message, *args: logged.append(message % args)
+    )
+
+    with pytest.raises(LLMError) as raised:
+        await complete(make_client(sdk, session_factory, book))
+
+    assert len(logged) == 2  # one line per attempt that is tried again
+    for text in (raised.value.message, *logged):
+        assert "Google AI Studio" in text
+        assert "This model is experiencing high demand." in text
 
 
 @pytest.mark.parametrize("status", [400, 401, 404])

@@ -7,8 +7,8 @@ with a configurable base URL, and the provider and the models are configuration 
 
 One client object belongs to one book and one job. For every call it:
 1. checks that the book has not reached its cost limit (FR-017),
-2. calls the API, up to MAX_ATTEMPTS times on rate limits, server errors and timeouts
-   (specification 4.5),
+2. calls the API, up to MAX_ATTEMPTS times on rate limits, server errors, timeouts and answers
+   that the provider broke off (specification 4.5),
 3. writes one llm_usage row in its own short transaction (FR-013), so the cost stays recorded even
    if the job fails later.
 
@@ -40,6 +40,11 @@ MAX_RETRY_AFTER_SECONDS: float = 30
 # Reasoning models (Qwen 3, DeepSeek R1) served by some servers put their thinking in the answer
 # text, before the answer, inside these tags.
 THINKING = re.compile(r"^\s*<think>.*?</think>\s*", re.DOTALL)
+# OpenRouter answers 200 when its provider fails in the middle of an answer: the text written so
+# far, with this finish reason. Such an answer is never used; it is asked for again, like a 5xx.
+BROKEN_OFF = "error"
+# The provider's own error text is cut to this length in the log.
+MAX_PROVIDER_DETAILS = 300
 
 logger = logging.getLogger(__name__)
 
@@ -133,8 +138,9 @@ class OpenAICompatibleLLMClient:
     ) -> Any:  # openai.types.chat.ChatCompletion
         for attempt in range(1, MAX_ATTEMPTS + 1):
             retry_after: float | None = None
+            failure: Exception
             try:
-                return await self._sdk.chat.completions.create(
+                response = await self._sdk.chat.completions.create(
                     model=model,
                     # max_tokens, not max_completion_tokens: it is the one every
                     # OpenAI-compatible server understands.
@@ -144,8 +150,11 @@ class OpenAICompatibleLLMClient:
                         {"role": "user", "content": user},
                     ],
                 )
+                if not _broken_off(response):
+                    return response
+                failure = RuntimeError("the provider broke the answer off before its end")
             except openai.RateLimitError as error:  # 429
-                failure: Exception = error
+                failure = error
                 retry_after = _retry_after_seconds(error)
             except openai.APIStatusError as error:
                 if error.status_code < 500:
@@ -160,10 +169,11 @@ class OpenAICompatibleLLMClient:
             except openai.APIConnectionError as error:  # includes APITimeoutError
                 failure = error
 
+            reason = _describe(failure)
             if attempt == MAX_ATTEMPTS:
                 raise LLMError(
                     LLMErrorCode.LLM_UNAVAILABLE,
-                    f"The LLM server did not answer after {MAX_ATTEMPTS} attempts: {failure}",
+                    f"The LLM server did not answer after {MAX_ATTEMPTS} attempts: {reason}",
                     retryable=True,
                 ) from failure
             delay = BACKOFF_BASE_SECONDS * 2 ** (attempt - 1)
@@ -174,7 +184,7 @@ class OpenAICompatibleLLMClient:
                 attempt,
                 MAX_ATTEMPTS,
                 delay,
-                failure,
+                reason,
             )
             await self._sleep(delay)
         raise AssertionError("unreachable")  # the loop always returns or raises
@@ -195,6 +205,27 @@ class OpenAICompatibleLLMClient:
                 )
             )
             await session.commit()
+
+
+def _broken_off(response: Any) -> bool:
+    return any(choice.finish_reason == BROKEN_OFF for choice in response.choices or [])
+
+
+def _describe(failure: Exception) -> str:
+    """The failure for the log, with the provider's own words when the server sent them.
+
+    A router such as OpenRouter answers only "Provider returned error"; which provider failed and
+    what it said are in error.metadata (provider_name, raw). Without them a 429 from the router's
+    shared pool and a 503 from an overloaded provider look the same in the worker log."""
+    text = str(failure)
+    body = getattr(failure, "body", None)
+    metadata = body.get("metadata") if isinstance(body, dict) else None
+    if not isinstance(metadata, dict):
+        return text
+    provider = metadata.get("provider_name")
+    raw = " ".join(str(metadata.get("raw") or "").split())[:MAX_PROVIDER_DETAILS]
+    details = ": ".join(part for part in (provider, raw) if part)
+    return f"{text} ({details})" if details else text
 
 
 def _retry_after_seconds(error: openai.APIStatusError) -> float | None:

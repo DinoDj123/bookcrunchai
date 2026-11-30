@@ -37,7 +37,10 @@ def completion(
     )
 
 
-def status_error(status: int, *, retry_after: str | None = None) -> openai.APIStatusError:
+def status_error(
+    status: int, *, retry_after: str | None = None, body: object | None = None
+) -> openai.APIStatusError:
+    """body is what the SDK keeps of the server's answer: the "error" object of its JSON."""
     headers = {"retry-after": retry_after} if retry_after else {}
     response = httpx2.Response(status, headers=headers, request=REQUEST)
     error_class: type[openai.APIStatusError] = {
@@ -46,7 +49,7 @@ def status_error(status: int, *, retry_after: str | None = None) -> openai.APISt
         404: openai.NotFoundError,
         429: openai.RateLimitError,
     }.get(status, openai.InternalServerError)
-    return error_class(f"status {status}", response=response, body=None)
+    return error_class(f"status {status}", response=response, body=body)
 
 
 def timeout_error() -> openai.APITimeoutError:

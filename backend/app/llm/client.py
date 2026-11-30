@@ -43,6 +43,8 @@ THINKING = re.compile(r"^\s*<think>.*?</think>\s*", re.DOTALL)
 # OpenRouter answers 200 when its provider fails in the middle of an answer: the text written so
 # far, with this finish reason. Such an answer is never used; it is asked for again, like a 5xx.
 BROKEN_OFF = "error"
+# The provider's own error text is cut to this length in the log.
+MAX_PROVIDER_DETAILS = 300
 
 logger = logging.getLogger(__name__)
 
@@ -167,10 +169,11 @@ class OpenAICompatibleLLMClient:
             except openai.APIConnectionError as error:  # includes APITimeoutError
                 failure = error
 
+            reason = _describe(failure)
             if attempt == MAX_ATTEMPTS:
                 raise LLMError(
                     LLMErrorCode.LLM_UNAVAILABLE,
-                    f"The LLM server did not answer after {MAX_ATTEMPTS} attempts: {failure}",
+                    f"The LLM server did not answer after {MAX_ATTEMPTS} attempts: {reason}",
                     retryable=True,
                 ) from failure
             delay = BACKOFF_BASE_SECONDS * 2 ** (attempt - 1)
@@ -181,7 +184,7 @@ class OpenAICompatibleLLMClient:
                 attempt,
                 MAX_ATTEMPTS,
                 delay,
-                failure,
+                reason,
             )
             await self._sleep(delay)
         raise AssertionError("unreachable")  # the loop always returns or raises
@@ -206,6 +209,23 @@ class OpenAICompatibleLLMClient:
 
 def _broken_off(response: Any) -> bool:
     return any(choice.finish_reason == BROKEN_OFF for choice in response.choices or [])
+
+
+def _describe(failure: Exception) -> str:
+    """The failure for the log, with the provider's own words when the server sent them.
+
+    A router such as OpenRouter answers only "Provider returned error"; which provider failed and
+    what it said are in error.metadata (provider_name, raw). Without them a 429 from the router's
+    shared pool and a 503 from an overloaded provider look the same in the worker log."""
+    text = str(failure)
+    body = getattr(failure, "body", None)
+    metadata = body.get("metadata") if isinstance(body, dict) else None
+    if not isinstance(metadata, dict):
+        return text
+    provider = metadata.get("provider_name")
+    raw = " ".join(str(metadata.get("raw") or "").split())[:MAX_PROVIDER_DETAILS]
+    details = ": ".join(part for part in (provider, raw) if part)
+    return f"{text} ({details})" if details else text
 
 
 def _retry_after_seconds(error: openai.APIStatusError) -> float | None:

@@ -47,9 +47,12 @@ class Settings(BaseSettings):
     # config/prices.json (0 for a model that costs nothing).
     llm_model_fast: str = "gemma3:4b"
     llm_model_strong: str = "gemma3:12b"
-    # No new LLM call for a book that has already cost this much (FR-017). Temporary value, to be
-    # set after the first cost measurements.
-    book_cost_limit_usd: Decimal = Decimal("2.00")
+    # No new LLM call for a book that has already cost this much (FR-017): a fuse against a loop
+    # or a wrongly priced model, not a price. Set from the first measurements (30.11.2026, Gemma 4
+    # through OpenRouter): a book of 47,600 words cost about 0.013 USD with one summary, and the
+    # largest test book with all four summaries is estimated at 0.10 USD (specification Appendix D).
+    # The sum covers everything the book ever cost, so questions (Week 3) count too.
+    book_cost_limit_usd: Decimal = Decimal("0.35")
     # Parallel LLM requests in one worker process, over all its jobs.
     llm_max_concurrency: int = 5
     # One attempt of one LLM request; a call is tried up to 3 times.

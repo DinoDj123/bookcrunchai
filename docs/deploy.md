@@ -4,10 +4,28 @@ The mentors proposed [Railway](https://railway.com) for the demo (specification 
 Railway builds the services from the Dockerfiles in this repository and deploys `main` on every
 push. Docker Compose (`docker-compose.yml`) is for local development only.
 
-> **Status (27.11.2026): not deployed yet.** Nothing in this document has been run on Railway.
-> Who pays for the Railway project is open (specification Appendix E, question #9). The service
-> names below (`proxy`, `frontend`, `backend`, `Postgres`, `Redis`) are the ones this guide
-> assumes; if a service gets another name, change the variables that refer to it.
+> **Status (30.11.2026): not deployed yet.** Nothing in this document has been run on Railway.
+> The same images, commands and variables were run once on a developer machine (30.11.2026), with
+> a second Caddy in place of Railway's edge and fake chapter notes and summaries: the migration as
+> a pre-deploy step, registration, upload, a summary, a crash of the worker and a redeploy all
+> behaved as described here, also on the versions Railway's templates run (PostgreSQL 18,
+> Redis 8.2; Docker Compose uses 17 and 7). That run could not cover the build on Railway, its
+> private network, the permissions on the volume, backups, or a real call to OpenRouter from
+> Railway. The statements about Railway below were checked against its documentation on the same
+> day.
+>
+> Who pays for the Railway project is open (specification Appendix E, question #9). What the
+> answer has to allow for (Railway's plans on 30.11.2026):
+>
+> - **Not the unverified "Limited Trial":** its services have restricted outbound network access,
+>   and the worker calls OpenRouter. The full Trial is 5 USD once, for at most 30 days, with 5
+>   services and 3 volumes per project: exactly what this setup uses.
+> - **Hobby:** 5 USD a month with 5 USD of usage included. Our own estimate for three small
+>   services, PostgreSQL and Redis is 7 to 15 USD a month, by Railway's rates for memory and CPU.
+> - **Backups** are listed only from the Pro plan up (see Backups below).
+>
+> The service names below (`proxy`, `frontend`, `backend`, `Postgres`, `Redis`) are the ones this
+> guide assumes; if a service gets another name, change the variables that refer to it.
 
 ## The services
 
@@ -38,11 +56,15 @@ needs. The settings below are few, so they are set by hand once and written down
 
 ## Setting up the project (once)
 
-1. Create a project on Railway and connect the GitHub repository `DinoDj123/bookcrunchai`
-   (Railway's GitHub app needs access to it).
+1. Create a project on Railway and connect the GitHub repository `DinoDj123/bookcrunchai`.
+   Railway lists only repositories on whose account its GitHub app is installed, so the owner of
+   the repository installs the app and gives it access to this repository; being a collaborator
+   is not enough. Both developers link their GitHub account to a Railway account and are members
+   of the project: a push by someone without a linked account is not deployed until a member
+   approves it in the dashboard.
 2. **Postgres:** add the **pgvector** template ("Deploy pgvector" in the template list), not the
-   plain PostgreSQL database: the first migration runs `CREATE EXTENSION vector`. Name the service
-   `Postgres`.
+   plain PostgreSQL database: the first migration runs `CREATE EXTENSION vector`. The template
+   names its service `pgvector`; rename it to `Postgres`.
 3. **Redis:** add a Redis database. Name it `Redis`.
 4. **backend:** a new service from the GitHub repository.
    - Settings → Source: **root directory `/backend`**, branch `main`.
@@ -70,13 +92,17 @@ value. Secrets are set only in Railway, never in the repository.
 |---|---|
 | `ENVIRONMENT` | `production`: the session cookie becomes Secure and a real `JWT_SECRET` is required. |
 | `JWT_SECRET` | A new random string: `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
-| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}`. Railway gives `postgresql://...`; the backend switches it to the asyncpg driver itself. |
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL_PRIVATE}}`: the address on the private network. In the pgvector template `DATABASE_URL` is the public address (through Railway's TCP proxy), unlike in Railway's own PostgreSQL template; check in the service's Variables tab that the one used here has a host ending in `.railway.internal`. Railway gives `postgres://...` or `postgresql://...`; the backend switches either to the asyncpg driver itself. |
 | `REDIS_URL` | `${{Redis.REDIS_URL}}` |
 | `STORAGE_DIR` | `/data/storage` (the volume) |
 | `PORT` | `8000`. The proxy expects the API on this port. |
 | `RAILWAY_RUN_UID` | `0`. Railway mounts volumes as root and the image runs as a non-root user, which could not write to the volume otherwise. |
+| `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | `10`. Time between SIGTERM and SIGKILL when a deployment is replaced; Railway's default is 0, which kills the API and the worker at once. Both stopped cleanly within a second in the local run. |
 | `BOOKCRUNCH_PARSER` | `real` |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_FAST`, `LLM_MODEL_STRONG` | The provider of the open-weight models (`.env.example`, specification 5.5). Railway has no GPU, so this is a hosted provider, not Ollama. Not decided yet (Appendix E, question #8). |
+| `LLM_BASE_URL` | `https://openrouter.ai/api/v1`. Railway has no GPU, so the models run at OpenRouter, a hosted provider of open-weight models (specification 5.5), not in Ollama. |
+| `LLM_API_KEY` | An OpenRouter key made for the demo only, with a credit limit set on the key in OpenRouter. Not a developer's own key. |
+| `LLM_MODEL_FAST` | `google/gemma-4-26b-a4b-it` (chapter notes) |
+| `LLM_MODEL_STRONG` | `google/gemma-4-31b-it` (book summary). Both are the models of the first measurements (30.11.2026). Every model named here needs a price in `backend/config/prices.json`; without one the book fails with `LLM_REQUEST_FAILED` before any call. |
 
 **proxy**
 
@@ -99,8 +125,16 @@ them all users would share the edge's address and one limit.
 
 A merge to `main` deploys by itself. For the `backend` service Railway builds the image, runs
 `alembic upgrade head` (pre-deploy), and only if that succeeds starts the new version and waits
-for `/api/v1/health`. A failed build, migration or health check leaves the previous version
-running.
+for `/api/v1/health`. A failed build or migration leaves the previous version running.
+
+Every deployment of `backend` interrupts the application for a short time: only one deployment
+can have the volume mounted, so Railway stops the old one before the new one is up, even with a
+health check. Railway's documentation does not say how long the gap is, nor whether the old
+deployment comes back if the new one fails its health check, so watch the first deployments. A
+job interrupted by a deployment is meant to be tried again by the new worker (up to 3 tries), and
+one left as "running" is marked failed by `fail_stale_jobs` twelve minutes after it started, so
+the user can retry it. This was not tried in the local run: do not merge while a book is being
+processed for the demo.
 
 Check afterwards:
 
@@ -119,6 +153,9 @@ API and the worker together.
 - **Upload fails with "Permission denied" under `/data/storage`:** `RAILWAY_RUN_UID=0` is missing.
 - **Pre-deploy fails with `extension "vector" is not available`:** the database is the plain
   PostgreSQL template, not pgvector.
+- **Chapter notes fail with a connection error to OpenRouter:** the account is on the Limited
+  Trial, which restricts outbound network access. Check the settings with one real call from a
+  shell in the service: `railway ssh`, then `python scripts/llm_smoke.py`.
 - **The proxy answers 502:** `API_UPSTREAM` / `FRONTEND_UPSTREAM` do not match the service names,
   or `PORT` is missing on `backend` or `frontend`. The private network works only between services
   of the same project and environment, and only at runtime, not during a build.
@@ -132,8 +169,13 @@ Specification 4.5 asks for a daily database backup. On Railway, this is the **Ba
 service with a volume: add a **daily** schedule to the `Postgres` service (Railway keeps daily
 backups for 6 days) and to `backend` (the uploaded book files, which the earlier `pg_dump`
 script did not cover). A restore is staged as a new volume and applied with Deploy; backups can be
-restored only within the same project and environment. Check that the plan the project is on
-includes backups, and do one trial restore after the first deployment.
+restored only within the same project and environment. Do one trial restore after the first
+deployment.
+
+Railway's pricing page (30.11.2026) lists volume backups only from the Pro plan up, not for Trial
+or Hobby; confirm it in the dashboard before relying on this section. Without them the daily
+backup of specification 4.5 needs another way (for example a scheduled `pg_dump` to storage
+outside Railway), which is not built. Open, together with question #9.
 
 ## Before the presentation (14.12.2026)
 

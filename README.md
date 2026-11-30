@@ -83,8 +83,9 @@ provider is configuration only (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_FAST`,
   with a smaller context Ollama cuts a longer input off **without any error**, and the notes would
   be written from only a part of the chapter. The containers reach it at
   `host.docker.internal:11434`.
-- **Demo host:** Railway has no GPUs, so the demo uses a hosted provider of open-weight models
-  (to be decided, specification 5.5).
+- **Demo host:** Railway has no GPUs, so the demo uses a hosted provider of open-weight models:
+  [OpenRouter](https://openrouter.ai), `LLM_BASE_URL=https://openrouter.ai/api/v1` with a key
+  (specification 5.5, [docs/deploy.md](docs/deploy.md)).
 - Check the settings with one real call: `docker compose exec worker python scripts/llm_smoke.py`
   (add `strong` for the strong model).
 

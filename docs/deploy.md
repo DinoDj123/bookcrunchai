@@ -11,8 +11,8 @@ push. Docker Compose (`docker-compose.yml`) is for local development only.
 > behaved as described here, also on the versions Railway's templates run (PostgreSQL 18,
 > Redis 8.2; Docker Compose uses 17 and 7). The daily database dump and its restore were tried
 > the same way on 01.12.2026 (Backups below). Those runs could not cover the build on Railway, its
-> private network, the permissions on the volume, or a real call to OpenRouter from Railway. The statements about Railway below were checked against its documentation on the same
-> day.
+> private network, the permissions on the volume, or a real call to OpenRouter from Railway.
+> The statements about Railway below were checked against its documentation on 30.11.2026.
 >
 > Who pays for the Railway project is open (specification Appendix E, question #9). What the
 > answer has to allow for (Railway's plans on 30.11.2026):
@@ -185,8 +185,9 @@ log then has a line starting with `Database dump failed`.
   help after a bad migration or a mistaken deletion, and nothing more. Hence the copy below.
 
 **Seeing that it ran.** In the `backend` logs, shortly after 03:00 UTC:
-`← cron:backup_database ● 'bookcrunch_20261201_030000.dump'`. Or from a shell in the service
-(`railway ssh`): `ls -la /data/storage/backups`.
+`← cron:backup_database ● 'bookcrunch_20261201_030000.dump'`. A dump that failed also ends with
+a `← cron:backup_database ●` line, but without a file name and after a `Database dump failed`
+line. Or from a shell in the service (`railway ssh`): `ls -la /data/storage/backups`.
 
 **A dump right now,** for example before merging a migration, from a shell in the service:
 
@@ -194,30 +195,45 @@ log then has a line starting with `Database dump failed`.
 python -c "import asyncio; from app.worker.backup import backup_database; print(asyncio.run(backup_database({'storage_dir': '/data/storage'})))"
 ```
 
-**Restoring.** From a shell in the `backend` service, while nobody is using the application:
+**Restoring.** From a shell in the `backend` service, while nobody is using the application.
+Everything written after the dump is lost, so make "a dump right now" first: it keeps the state
+you are about to replace.
 
 ```bash
 ls /data/storage/backups
-pg_restore --clean --if-exists --no-owner -d "$DATABASE_URL" /data/storage/backups/<file>
-alembic upgrade head    # only if a migration was added after the dump was made
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "DROP SCHEMA public CASCADE" -c "CREATE SCHEMA public"
+pg_restore --no-owner --single-transaction --exit-on-error -d "$DATABASE_URL" /data/storage/backups/<file>
+alembic upgrade head
 ```
 
-This replaces every table with what the dump has, so everything written after the dump is lost;
-sessions stay valid. Tried on 01.12.2026 on a developer machine against PostgreSQL 18, with the
-application running: all tables emptied, then restored, with the same number of rows in every
-table as before and the book, its chapters and its summary served again. Not tried on Railway:
-do one trial restore after the first deployment.
+The schema is emptied first because `pg_restore --clean` drops only what the dump knows: a table
+added by a migration after the dump makes it fail half-way. `--single-transaction` makes the
+restore all or nothing; if it fails the database stays empty, and it can be run again with the
+same or another dump. `alembic upgrade head` brings a dump made before a migration up to the
+schema the code expects, and does nothing otherwise. Sessions stay valid.
+
+Tried on 01.12.2026 on a developer machine against PostgreSQL 18, with the application running
+and without restarting it afterwards: after lost rows and a table added by a later migration, the
+restore gave the same number of rows in every table as before, and the book and its chapters were
+served again; a dump made at the first migration was restored and migrated to the current schema;
+a file that is not a dump changed nothing. Not tried on Railway: do one trial restore after the
+first deployment.
 
 **A copy outside Railway,** before the feature freeze (11.12.2026) and before anything risky. On a
-developer's machine with Docker, through the database's public address (the `Postgres` service,
-Variables, `DATABASE_URL`; its public networking has to be on):
+developer's machine with Docker, in PowerShell (or any shell on Linux or macOS), through the
+database's public address (the `Postgres` service, Variables, `DATABASE_URL`; its public
+networking has to be on):
 
-```bash
-docker run --rm postgres:18 pg_dump --format=custom --no-owner "<public DATABASE_URL>" > bookcrunch_copy.dump
+```powershell
+docker run --rm -v "${PWD}:/out" postgres:18 pg_dump --format=custom --no-owner --file /out/bookcrunch_copy.dump "<public DATABASE_URL>"
+docker run --rm -v "${PWD}:/out" postgres:18 pg_restore --list /out/bookcrunch_copy.dump
 ```
 
-Not tried against Railway. The file has email addresses, password hashes and the text of the
-books: keep it out of the repository and delete it after the presentation.
+The second command checks the file: it lists what the dump has. `pg_dump` writes the file itself
+on purpose: redirecting its output with `>` in Windows PowerShell re-encodes the binary dump, and
+`pg_restore` then rejects the file (both tried on 01.12.2026 against a local database; not tried
+against Railway's public address). The file has email addresses, password hashes and the text of
+the books: keep it out of the repository and delete it after the presentation.
 
 **On the Pro plan** Railway's volume backups can replace all of this, and they cover the book
 files as well: the **Backups** tab of a service with a volume, a **daily** schedule on `Postgres`

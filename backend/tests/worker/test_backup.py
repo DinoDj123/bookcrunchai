@@ -1,13 +1,21 @@
 """The daily database dump (app.worker.backup). No real pg_dump and no database: the function
 that starts pg_dump is a parameter, and the tests pass one that only writes a file."""
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from app.worker import backup
-from app.worker.backup import DumpResult, RunDump, connection_environment, make_backup
+from app.worker.backup import (
+    DumpResult,
+    RunDump,
+    connection_environment,
+    make_backup,
+    run_pg_dump,
+)
 from app.worker.settings import WorkerSettings
 
 pytestmark = pytest.mark.anyio
@@ -160,3 +168,97 @@ def test_the_worker_runs_the_backup_every_day_at_three_utc() -> None:
     job = next(job for job in WorkerSettings.cron_jobs if job.name == "cron:backup_database")
 
     assert (job.hour, job.minute, job.run_at_startup) == (3, 0, False)
+
+
+async def test_a_storage_directory_that_cannot_be_written_is_logged_not_raised(
+    tmp_path: Path, logged_errors: list[str]
+) -> None:
+    # A file where the storage directory should be: the backups directory cannot be created.
+    # On Railway the same happens when the volume is not writable for the service's user.
+    not_a_directory = tmp_path / "storage"
+    not_a_directory.write_text("")
+
+    path = await make_backup(not_a_directory, URL, run_dump=fake_dump(), now=NOW)
+
+    assert path is None
+    assert len(logged_errors) == 1
+    assert logged_errors[0].startswith("Database dump failed (code -1): ")
+    assert "secret" not in logged_errors[0]
+
+
+class FakeProcess:
+    """Stands in for the pg_dump process: ends with `returncode`, or never ends."""
+
+    def __init__(self, returncode: int = 0, errors: bytes = b"", hangs: bool = False) -> None:
+        self.returncode: int | None = None
+        self._ends_with = returncode
+        self._errors = errors
+        self._hangs = hangs
+        self.killed = False
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        if self._hangs:
+            await asyncio.sleep(3600)
+        self.returncode = self._ends_with
+        return b"", self._errors
+
+    def kill(self) -> None:
+        self.killed = True
+        self.returncode = -9
+
+    async def wait(self) -> int:
+        return -9
+
+
+def start_process_with(
+    monkeypatch: pytest.MonkeyPatch, process: FakeProcess
+) -> list[tuple[tuple[str, ...], dict[str, Any]]]:
+    """Replace the start of the subprocess and return what it was started with."""
+    started: list[tuple[tuple[str, ...], dict[str, Any]]] = []
+
+    async def create_subprocess_exec(*arguments: str, **options: Any) -> FakeProcess:
+        started.append((arguments, options))
+        return process
+
+    monkeypatch.setattr(backup.asyncio, "create_subprocess_exec", create_subprocess_exec)
+    return started
+
+
+async def test_pg_dump_is_started_with_the_password_in_the_environment_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "/somewhere/bin")
+    started = start_process_with(monkeypatch, FakeProcess())
+    target = tmp_path / "x.dump.partial"
+
+    result = await run_pg_dump(target, connection_environment(URL))
+
+    [(arguments, options)] = started
+    assert arguments == ("pg_dump", "--format=custom", "--no-owner", "--file", str(target))
+    assert options["env"]["PGPASSWORD"] == "secret"
+    assert options["env"]["PGHOST"] == "db.internal"
+    assert options["env"]["PATH"] == "/somewhere/bin"  # pg_dump is found as usual
+    assert result == DumpResult(0, "")
+
+
+async def test_pg_dump_that_fails_gives_its_exit_code_and_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start_process_with(monkeypatch, FakeProcess(returncode=1, errors=b"pg_dump: error: no\n"))
+
+    result = await run_pg_dump(tmp_path / "x.dump.partial", connection_environment(URL))
+
+    assert result == DumpResult(1, "pg_dump: error: no")
+
+
+async def test_pg_dump_that_does_not_finish_is_killed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    process = FakeProcess(hangs=True)
+    start_process_with(monkeypatch, process)
+    monkeypatch.setattr(backup, "DUMP_TIMEOUT_SECONDS", 0.01)
+
+    result = await run_pg_dump(tmp_path / "x.dump.partial", connection_environment(URL))
+
+    assert process.killed
+    assert result == DumpResult(-1, "pg_dump did not finish in 0.01 seconds")

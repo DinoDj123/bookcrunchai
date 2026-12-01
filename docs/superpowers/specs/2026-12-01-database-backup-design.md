@@ -90,6 +90,23 @@ migration or a mistaken deletion before the presentation on 14.12.2026.
   developer's machine before the feature freeze (`pg_dump` through the database's public address),
   and Railway's volume backups as what replaces all this on the Pro plan.
 
+- **After review (01.12.2026):**
+  - `make_backup` also catches file errors (a volume that is full, read-only or not writable):
+    they are logged with the same `Database dump failed` line instead of leaving the task with an
+    exception. How `pg_dump` is started (no password among the arguments, killed when it does not
+    finish) has tests of its own, with the start of the process replaced.
+  - The restore in the guide no longer uses `pg_restore --clean --if-exists`: that drops only
+    what the dump knows, so a table added by a migration after the dump made it fail half-way
+    (tried). The guide empties the schema, restores in one transaction and runs
+    `alembic upgrade head`.
+  - The copy outside Railway lets `pg_dump` write the file into a mounted folder: redirecting its
+    output with `>` in Windows PowerShell re-encodes the dump and `pg_restore` rejects it (tried).
+  - Left as they are, for a later decision: a dump interrupted by a deployment is not made again
+    that day; ARQ evaluates the hour in the container's time zone (UTC in the image); `pg_dump`
+    is started without `--no-password`; `PG*` variables of the worker's environment reach
+    `pg_dump`; a hand-made file named `bookcrunch_<anything>.dump` in the backups directory
+    counts as one of the 7; the test with `notes.txt` covers the clean-up of partial files only.
+
 ## Left to the builder
 
 The exact names inside `backup.py`, the log messages, and the wording of the guide.

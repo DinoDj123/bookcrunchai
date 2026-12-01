@@ -96,13 +96,29 @@ async def make_backup(
     """Dump the database into <storage_dir>/backups and return the new file, or None if the dump
     failed. Never raises: a failed dump is logged and the older dumps stay as they are.
     """
+    try:
+        return await _make_backup(storage_dir, database_url, run_dump, now or datetime.now(UTC))
+    except OSError as error:  # the volume is full, read-only or not writable for this user
+        _log_failure(-1, f"{type(error).__name__}: {error}")
+        return None
+
+
+def _log_failure(code: int, message: str) -> None:
+    # One line for every kind of failure, so there is one thing to look for in the log
+    # (docs/deploy.md). pg_dump's own message and a file error name the host, the database or a
+    # path, never the password.
+    logger.error("Database dump failed (code %s): %s", code, message or "empty dump")
+
+
+async def _make_backup(
+    storage_dir: Path, database_url: str, run_dump: RunDump, taken_at: datetime
+) -> Path | None:
     backups = storage_dir / BACKUP_DIR_NAME
     backups.mkdir(parents=True, exist_ok=True)
     # Left by a worker that was stopped in the middle of a dump.
     for leftover in backups.glob(DUMP_PATTERN + PARTIAL_SUFFIX):
         leftover.unlink(missing_ok=True)
 
-    taken_at = now or datetime.now(UTC)
     final = backups / f"bookcrunch_{taken_at:%Y%m%d_%H%M%S}.dump"
     # Written under another name first: a dump that failed half-way must never look like a good
     # one, and must not push a good one out of the newest KEEP_DUMPS.
@@ -114,10 +130,7 @@ async def make_backup(
 
     if result.returncode != 0 or not partial.is_file() or partial.stat().st_size == 0:
         partial.unlink(missing_ok=True)
-        # pg_dump's own message names the host and the database, never the password.
-        logger.error(
-            "Database dump failed (code %s): %s", result.returncode, result.message or "empty dump"
-        )
+        _log_failure(result.returncode, result.message)
         return None
     partial.rename(final)
 

@@ -9,9 +9,9 @@ push. Docker Compose (`docker-compose.yml`) is for local development only.
 > a second Caddy in place of Railway's edge and fake chapter notes and summaries: the migration as
 > a pre-deploy step, registration, upload, a summary, a crash of the worker and a redeploy all
 > behaved as described here, also on the versions Railway's templates run (PostgreSQL 18,
-> Redis 8.2; Docker Compose uses 17 and 7). That run could not cover the build on Railway, its
-> private network, the permissions on the volume, backups, or a real call to OpenRouter from
-> Railway. The statements about Railway below were checked against its documentation on the same
+> Redis 8.2; Docker Compose uses 17 and 7). The daily database dump and its restore were tried
+> the same way on 01.12.2026 (Backups below). Those runs could not cover the build on Railway, its
+> private network, the permissions on the volume, or a real call to OpenRouter from Railway. The statements about Railway below were checked against its documentation on the same
 > day.
 >
 > Who pays for the Railway project is open (specification Appendix E, question #9). What the
@@ -22,7 +22,8 @@ push. Docker Compose (`docker-compose.yml`) is for local development only.
 >   services and 3 volumes per project: exactly what this setup uses.
 > - **Hobby:** 5 USD a month with 5 USD of usage included. Our own estimate for three small
 >   services, PostgreSQL and Redis is 7 to 15 USD a month, by Railway's rates for memory and CPU.
-> - **Backups** are listed only from the Pro plan up (see Backups below).
+> - **Railway's volume backups** are listed only from the Pro plan up, so the application makes
+>   its own daily database dump (see Backups below).
 >
 > The service names below (`proxy`, `frontend`, `backend`, `Postgres`, `Redis`) are the ones this
 > guide assumes; if a service gets another name, change the variables that refer to it.
@@ -165,17 +166,63 @@ API and the worker together.
 
 ## Backups
 
-Specification 4.5 asks for a daily database backup. On Railway, this is the **Backups** tab of a
-service with a volume: add a **daily** schedule to the `Postgres` service (Railway keeps daily
-backups for 6 days) and to `backend` (the uploaded book files, which the earlier `pg_dump`
-script did not cover). A restore is staged as a new volume and applied with Deploy; backups can be
-restored only within the same project and environment. Do one trial restore after the first
-deployment.
+Specification 4.5 asks for a daily database dump. Railway's own volume backups are listed only
+from the Pro plan up (its pricing page, 30.11.2026), so the application makes the dump itself and
+does not depend on the plan.
 
-Railway's pricing page (30.11.2026) lists volume backups only from the Pro plan up, not for Trial
-or Hobby; confirm it in the dashboard before relying on this section. Without them the daily
-backup of specification 4.5 needs another way (for example a scheduled `pg_dump` to storage
-outside Railway), which is not built. Open, together with question #9.
+**What happens.** Every day at 03:00 UTC the worker runs `pg_dump`
+(`backend/app/worker/backup.py`) and writes the whole database to
+`/data/storage/backups/bookcrunch_<date>_<time>.dump` on the volume of the `backend` service. The
+newest 7 dumps are kept. A dump that fails leaves no file and removes none of the older ones; the
+log then has a line starting with `Database dump failed`.
+
+**What is not covered.**
+
+- The uploaded book files. They are only on the volume (specification 4.5). The dump has the
+  chapters, chunks and summaries of every processed book; the file is needed again only to process
+  a book from the start.
+- The loss of the whole Railway project. The dumps are on a volume of the same project, so they
+  help after a bad migration or a mistaken deletion, and nothing more. Hence the copy below.
+
+**Seeing that it ran.** In the `backend` logs, shortly after 03:00 UTC:
+`← cron:backup_database ● 'bookcrunch_20261201_030000.dump'`. Or from a shell in the service
+(`railway ssh`): `ls -la /data/storage/backups`.
+
+**A dump right now,** for example before merging a migration, from a shell in the service:
+
+```bash
+python -c "import asyncio; from app.worker.backup import backup_database; print(asyncio.run(backup_database({'storage_dir': '/data/storage'})))"
+```
+
+**Restoring.** From a shell in the `backend` service, while nobody is using the application:
+
+```bash
+ls /data/storage/backups
+pg_restore --clean --if-exists --no-owner -d "$DATABASE_URL" /data/storage/backups/<file>
+alembic upgrade head    # only if a migration was added after the dump was made
+```
+
+This replaces every table with what the dump has, so everything written after the dump is lost;
+sessions stay valid. Tried on 01.12.2026 on a developer machine against PostgreSQL 18, with the
+application running: all tables emptied, then restored, with the same number of rows in every
+table as before and the book, its chapters and its summary served again. Not tried on Railway:
+do one trial restore after the first deployment.
+
+**A copy outside Railway,** before the feature freeze (11.12.2026) and before anything risky. On a
+developer's machine with Docker, through the database's public address (the `Postgres` service,
+Variables, `DATABASE_URL`; its public networking has to be on):
+
+```bash
+docker run --rm postgres:18 pg_dump --format=custom --no-owner "<public DATABASE_URL>" > bookcrunch_copy.dump
+```
+
+Not tried against Railway. The file has email addresses, password hashes and the text of the
+books: keep it out of the repository and delete it after the presentation.
+
+**On the Pro plan** Railway's volume backups can replace all of this, and they cover the book
+files as well: the **Backups** tab of a service with a volume, a **daily** schedule on `Postgres`
+and on `backend` (Railway keeps daily backups for 6 days). A restore is staged as a new volume and
+applied with Deploy; backups can be restored only within the same project and environment.
 
 ## Before the presentation (14.12.2026)
 

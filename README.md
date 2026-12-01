@@ -275,8 +275,10 @@ Result of uploading the three test books through the API and the worker (23.11.2
 Railway, as the mentors proposed: Caddy as the only public service in front of the frontend and
 one backend service that runs the API and the worker together (a Railway volume can be attached to
 one service only), plus PostgreSQL with pgvector and Redis. Every merge to `main` deploys. The
-setup, the variables, troubleshooting and backups are in [docs/deploy.md](docs/deploy.md). Not
-deployed yet.
+setup, the variables, troubleshooting and backups are in [docs/deploy.md](docs/deploy.md). The
+worker dumps the database to the storage volume every day and keeps the newest 7 dumps
+(`backend/app/worker/backup.py`, specification 4.5), because Railway's volume backups are not in
+the plan the demo runs on. Not deployed yet.
 
 ## Design decisions
 
@@ -288,6 +290,13 @@ deployed yet.
 - **`next.config.ts` rewrites `/api` to `localhost:8000`.** Only used by `npm run dev`; in Docker
   Caddy sends `/api` to the backend before Next.js sees it.
 - **Shared contract files are excluded from Ruff** until both developers agree to reformat them.
+- **The worker makes the daily database dump itself** (`app/worker/backup.py`): `pg_dump` to the
+  backend's volume at 03:00 UTC, the newest 7 kept. Railway's volume backups are only in its Pro
+  plan. Rejected: a scheduled GitHub Actions workflow (the repository is public, so a dump with
+  book text and password hashes would be protected by its encryption alone, and the database
+  would have to stay reachable from the internet) and one more Railway service uploading to an
+  S3 bucket (one more account to pay for). The dumps do not survive the loss of the Railway
+  project; a manual copy before the feature freeze covers that (docs/deploy.md).
 - **Data model in one module** (`backend/app/db/models.py`), one class per table of specification
   section 6.2. Allowed values (statuses, lengths, languages) are Python `StrEnum`s and VARCHAR
   columns with CHECK constraints, not PostgreSQL ENUM types, so adding a value does not need

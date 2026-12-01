@@ -2,7 +2,8 @@
 
 The API enqueues a job ID in Redis (app.worker.queue); the worker reads the job's input from
 PostgreSQL and writes progress and results back there (specification section 5.4). Two tasks:
-process_book (parse, chunk, chapter notes) and generate_summary (one book summary).
+process_book (parse, chunk, chapter notes) and generate_summary (one book summary). Two more run
+on a schedule: fail_stale_jobs, and backup_database once a day (app.worker.backup).
 """
 
 from typing import Any
@@ -12,6 +13,7 @@ from arq.connections import RedisSettings
 
 from app.core.config import get_settings
 from app.db.session import SessionLocal
+from app.worker.backup import BACKUP_HOUR_UTC, backup_database
 from app.worker.tasks import (
     JOB_TIMEOUT_SECONDS,
     MAX_TRIES,
@@ -34,7 +36,11 @@ async def on_startup(ctx: dict[str, Any]) -> None:
 
 class WorkerSettings:
     functions = [process_book, generate_summary, ping]
-    cron_jobs = [cron(fail_stale_jobs, minute=set(range(0, 60, 5)), run_at_startup=True)]
+    cron_jobs = [
+        cron(fail_stale_jobs, minute=set(range(0, 60, 5)), run_at_startup=True),
+        # Specification 4.5. Not at start-up: every deployment would make one more dump.
+        cron(backup_database, hour=BACKUP_HOUR_UTC, minute=0),
+    ]
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
     on_startup = on_startup
     # One more than MAX_TRIES. ARQ also counts a try that died with the worker, and after its own

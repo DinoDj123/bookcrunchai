@@ -50,6 +50,16 @@ call them. The same rules for shared files apply as for `parse_book`.
   from `app.pipeline`. Call `validate_chunks()` / `validate_chapter_notes()` before saving. Write
   notes only for chapters where `needs_notes(kind)` is true, with `budget_tokens` from the
   settings. Map errors as in sections 4 and 7 of the contract.
+- Since 1.1, embeddings and questions (sections 11–14 of the contract). Track A:
+  `embed_texts(texts, *, embedder, model, step)` in `backend/app/pipeline/embedding.py` (batches
+  itself), `retrieve_passages(session, *, book_id, query_vector, k=RETRIEVAL_K)` in
+  `retrieval.py` (reads only) and `answer_question(question, passages, *, language, llm, model,
+  context_tokens)` in `qa.py` (returns a draft that passes `validate_answer()`, asks once more
+  after invalid JSON, passes `LLMError` on unchanged, drops the least similar passages that do not
+  fit `context_tokens`, `answerable=False` instead of inventing). Track B: implements the
+  `Embedder` protocol in `app/llm/`; gets the functions only through `get_embed_texts()`,
+  `get_embedder_override()`, `get_retrieve_passages()` and `get_answer_question()`; calls
+  `validate_embeddings()` / `validate_answer()` before saving; maps errors as in section 13.
 - `pytest backend/tests/pipeline/test_contract.py` must pass on every pull request.
 
 ## General rules

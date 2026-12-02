@@ -1,11 +1,11 @@
-# Pipeline contract (chunking and chapter notes) — version 1.0
+# Pipeline contract (chunking, chapter notes, embeddings and questions) — version 1.1
 
 This is the agreement between the two tracks of bookcrunch.ai for the steps after parsing:
 
 | Track | Owner | Role in the contract |
 |---|---|---|
-| A — parsing and LLM pipeline | Dino Đerekerac | **Producer**: implements `chunk_chapter()` and `write_chapter_notes()` |
-| B — platform, API, UI | Daris Velović | **Consumer**: the worker calls them after `parse_book()` and stores the result |
+| A — parsing and LLM pipeline | Dino Đerekerac | **Producer**: implements `chunk_chapter()` and `write_chapter_notes()`; since 1.1 also `embed_texts()`, `retrieve_passages()` and `answer_question()` (sections 11–14) |
+| B — platform, API, UI | Daris Velović | **Consumer**: the worker calls them after `parse_book()` and stores the result; since 1.1 also provides the `Embedder` and the questions API |
 
 The code of the contract is `backend/app/pipeline/contract.py`. This document explains it.
 If the two ever disagree, the code wins and this document must be fixed.
@@ -240,8 +240,251 @@ A small hand-written chapter tests the edge cases: one short paragraph, a 1,200-
    changelog below.
 3. The other developer must approve it before merge.
 
+## 11. Embeddings and questions: the functions and the data (1.1)
+
+FR-010 and FR-011. Every chunk gets an embedding while the book is processed; a question is
+embedded, the nearest chunks of its book are retrieved, and the model answers only from them,
+citing a verbatim quote for every statement.
+
+```python
+from app.pipeline.contract import Embedder, Passage, AnswerDraft, RETRIEVAL_K, DEFAULT_CONTEXT_TOKENS
+from app.db.models import UsageStep
+from app.llm.base import LLMClient
+
+async def embed_texts(
+    texts: Sequence[str], *, embedder: Embedder, model: str, step: UsageStep
+) -> tuple[tuple[float, ...], ...]: ...
+
+async def retrieve_passages(
+    session: AsyncSession, *, book_id: UUID, query_vector: Sequence[float], k: int = RETRIEVAL_K
+) -> tuple[Passage, ...]: ...
+
+async def answer_question(
+    question: str, passages: tuple[Passage, ...], *, language: str, llm: LLMClient, model: str,
+    context_tokens: int = DEFAULT_CONTEXT_TOKENS,
+) -> AnswerDraft: ...
+```
+
+- The real implementations live in `backend/app/pipeline/embedding.py`, `retrieval.py` and
+  `qa.py` (skeletons that raise `NotImplementedError` until their pull requests are merged).
+- The worker and the API never import them directly. They use the getters from `app.pipeline`:
+
+  | Getter | `fake` | `real` (default) | Variable |
+  |---|---|---|---|
+  | `get_embed_texts()` | `fake_embed_texts` | `embedding.embed_texts` | `BOOKCRUNCH_EMBEDDINGS` |
+  | `get_embedder_override()` | a `FakeEmbedder` | `None`: use your own `Embedder` | `BOOKCRUNCH_EMBEDDINGS` |
+  | `get_retrieve_passages()` | — (no fake, section 14) | `retrieval.retrieve_passages` | — |
+  | `get_answer_question()` | `fake_answer_question` | `qa.answer_question` | `BOOKCRUNCH_QA` |
+
+`Embedder` is a protocol like `LLMClient`: Track B implements it in `app/llm/`.
+
+```python
+class Embedder(Protocol):
+    async def embed(self, *, step: UsageStep, model: str, texts: Sequence[str]) -> EmbeddingResult:
+        """One vector per text, in the same order. Records the cost under step (llm_usage),
+        raises LLMError and nothing else; retryable says whether a later try may work."""
+```
+
+```
+EmbeddingResult                 frozen dataclass
+├── vectors: tuple[tuple[float]]  one per text, in order
+├── model: str
+├── input_tokens: int             as the API returns them
+└── cost_usd: Decimal
+
+Passage                         frozen dataclass, one retrieved chunk
+├── number: int                   1..k, the most similar first
+├── chunk_id: UUID
+├── chapter_position: int
+├── chapter_title: str
+├── chunk_position: int
+├── text: str                     chunks.text
+├── page_start: int|None          chunks.page_start
+└── distance: float               cosine distance to the question, 0 = the same direction
+
+CitationDraft                   frozen dataclass
+├── position: int                 1..n, the marker [position] in the answer
+├── chunk_id: UUID                the chunk of one of the passages
+└── quote: str                    verbatim from that chunk's text
+
+AnswerDraft                     frozen dataclass
+├── answer: str                   text with markers [1], [2] ...; or why the book does not answer
+├── answerable: bool              False: the book does not answer the question
+├── citations: tuple[CitationDraft]
+└── warnings: tuple[str]          for the log only: statements removed, passages dropped ...
+```
+
+Constants: `EMBEDDING_DIMENSIONS = 1024` (bge-m3, the size of `chunks.embedding`),
+`RETRIEVAL_K = 8`, `DEFAULT_CONTEXT_TOKENS = 8192`, `CITATION_MARKER` (the regular expression
+`\[(\d+)\]`).
+
+**Markers are citation positions, not passage numbers.** Passage numbers exist only inside the
+prompt; `answer_question()` turns them into citations numbered 1..n in the order of first use.
+Several markers stand one after another: `[1][3]`.
+
+### Checked rules
+
+`validate_embeddings(vectors, expected_count)`:
+
+1. Exactly `expected_count` vectors.
+2. Every vector has `EMBEDDING_DIMENSIONS` values.
+3. Every value is a finite number (no NaN, no infinity, no strings or booleans).
+4. No vector is all zero: it has no direction, so its cosine distance is undefined.
+
+At most ten problems are listed, then "… and N more".
+
+`validate_answer(draft, passages)`:
+
+1. `answer` is not empty.
+2. `citations` is a tuple; their positions are exactly `1..n`.
+3. Every marker `[n]` in `answer` has citation `n`, and every citation has at least one marker.
+   A marker may appear more than once; one chunk may be cited more than once.
+4. The `chunk_id` of every citation is the `chunk_id` of one of `passages`.
+5. Every quote is not empty and is a **verbatim** part of its passage's text after whitespace is
+   collapsed (every run of spaces and line breaks counts as one space). Case and punctuation must
+   match.
+6. `answerable=True` has at least one citation (TC-014); `answerable=False` has none, so no
+   markers either (TC-015).
+
+## 12. Embeddings and questions: rules for the producer (Track A)
+
+**`embed_texts()`** (FR-010)
+
+1. One vector per text, in the order of the texts. No texts: `()` and no call.
+2. Splits the texts into batches itself and calls `embedder.embed()` once per batch with the given
+   `step` and `model`. The batch size is Track A's choice.
+3. Sends the text as it is, without a prefix or an instruction, for chunks and questions alike,
+   so their vectors are comparable.
+4. `LLMError` from the embedder is passed on unchanged. Any other exception is a bug.
+5. No database, no file writes, no global state; the only network access is through `embedder`.
+
+**`retrieve_passages()`** (FR-011)
+
+1. Only chunks of `book_id` whose `embedding` is not `NULL`, ordered by cosine distance to
+   `query_vector` (pgvector `<=>`, the HNSW index); ties by chapter position, then chunk position,
+   so the order is deterministic. At most `k`.
+2. `number` is `1..m` in that order (`m < k` when the book has fewer chunks); `distance` is the
+   cosine distance.
+3. No distance threshold: whether the passages answer the question is decided by
+   `answer_question()`.
+4. Reads only: no writes and no commit on `session`. Database errors are passed on unchanged.
+
+**`answer_question()`** (FR-011)
+
+1. **Only from the passages.** Nothing that is not in them; `language` (`en` | `cnr`) is the
+   language of the answer, and also of the message when the book does not answer the question.
+2. **Model and client.** `llm` is made by the caller (cost limit, retries and `llm_usage` already
+   handled); every call uses step `qa`. `model` is the caller's setting
+   (`settings.llm_model_strong`).
+3. **Size of the request.** The input budget is `context_tokens − 900` (`max_tokens` of the answer,
+   `MAX_ANSWER_TOKENS`) `− 300` (margin for the error of the estimate), counted with
+   `estimate_tokens()` over the whole prompt. Passages that do not fit are dropped, the least
+   similar first (the last by `number`), until the prompt fits; the kept passages are still
+   numbered `1..m`, and every drop adds a warning ("dropped N passages to fit the context"). If
+   passage 1 alone does not fit, its text is shortened to the budget (warning) instead of failing.
+   Only passages that were in the prompt can be cited.
+4. **Verified citations.** The model returns its statements with the number of the passage and a
+   short verbatim quote for each. Every quote is checked against its passage as in rules 4–5 of
+   `validate_answer`. A statement without a verified quote is removed, with a warning (TC-016). If
+   nothing verified remains, the answer is `answerable=False`.
+5. **Nothing relevant.** No passages, or the model says the passages do not answer the question:
+   `answerable=False`, no citations, a short message in `language` ("The book does not appear to
+   answer this question."), nothing invented. With no passages, the model is not called.
+6. **Invalid answers.** If the model's JSON is invalid or has the wrong structure, the request is
+   made once more. If the second answer is invalid too, `answer_question()` raises
+   `LLMError(LLM_REQUEST_FAILED, ..., retryable=True)`, as for notes (rule 6.5).
+7. **Errors.** `LLMError` from the client is passed on unchanged. Any other exception is a bug.
+8. The result passes `validate_answer(draft, passages)`. No database, no file writes, no global
+   state; the only network access is through `llm`.
+
+Track A's tests for the real implementation (`tests/pipeline/test_qa.py`, with `FakeLLMClient`)
+check, besides TC-014 to TC-016: with 8 passages of 500 words and `context_tokens=8192`, no
+request has input + `max_tokens` over 8,192; with `context_tokens=32768` all 8 passages are kept;
+a quote from a dropped passage is not verified.
+
+## 13. Embeddings and questions: rules for the consumer (Track B)
+
+**Embedding stage of `process_book`** (FR-010)
+
+1. Get the function with `get_embed_texts()`. The embedder is `get_embedder_override()` if it is
+   not `None`, otherwise Track B's own `Embedder` from `app.llm`; the model is
+   `settings.embedding_model` (`EMBEDDING_MODEL`, priced in `config/prices.json`).
+2. Stage `embedding` (`jobs.stage`) runs after `chunking` and before `chapter_notes`
+   (specification Appendix C) and is committed before it starts.
+3. **Resumable.** Only chunks whose `embedding` is `NULL` are embedded, so a retried job skips the
+   chunks it already paid for. Call `embed_texts()` on groups of chunks (for example a chapter)
+   and commit each group as soon as it is stored.
+4. Use `step=UsageStep.EMBED`.
+5. Call `validate_embeddings(vectors, len(texts))` before saving anything of a group.
+6. Map the outcome:
+
+   | Outcome | Job |
+   |---|---|
+   | Valid vectors | stored; the next stage starts when no chunk of the book is without an embedding |
+   | `LLMError` with `retryable=True` | tried again later (on the last try fails with `error.code`) |
+   | `LLMError` with `retryable=False` (also `COST_LIMIT_EXCEEDED`) | fails at once with `error.code` |
+   | `PipelineContractViolation` | fails at once, `EMBEDDING_CONTRACT_VIOLATION` |
+   | Any other exception | fails at once, `EMBEDDING_INTERNAL_ERROR` |
+
+   Decide by `retryable`, not by the code. A contract violation may come from the `Embedder` (for
+   example a model with other dimensions) as well as from `embed_texts()`: the log shows which.
+
+**Questions: `POST /api/v1/books/{id}/questions`** (FR-011, Appendix C sequence)
+
+1. The API checks ownership, that the book is `ready`, the question (1–500 characters) and the
+   language (`en` | `cnr`) before any call.
+2. Embed the question with `get_embed_texts()`, the same embedder and model as the chunks, and
+   `step=UsageStep.QA` (its cost belongs to the question). `validate_embeddings(vectors, 1)`.
+3. `get_retrieve_passages()(session, book_id=..., query_vector=vectors[0])` with the default `k`.
+4. `get_answer_question()(question, passages, language=..., llm=..., model=settings.llm_model_strong,
+   context_tokens=settings.llm_context_tokens)`.
+5. Call `validate_answer(draft, passages)` before saving. Store the `questions` row (`answer`,
+   `answerable`, `language`) and its `citations` (`position`, `chunk_id`, `quote`) in **one
+   transaction**. `warnings` go to the log only. `chapter_position`, `chapter_title` and
+   `page_start` of a citation in the response come from the passage with its `chunk_id`.
+6. Map the outcome; nothing is stored when the question fails:
+
+   | Outcome | Response |
+   |---|---|
+   | Valid draft | 200 with the answer and its citations |
+   | `LLMError` with `retryable=True` | 502 `LLM_UNAVAILABLE`: the user may ask again |
+   | `LLMError` with `retryable=False` | an error with `error.code` (status chosen by Track B, specification 7.2) |
+   | `PipelineContractViolation`, any other exception | 500 `INTERNAL_ERROR`; logged as a bug for Track A |
+
+## 14. Fakes for embeddings and questions
+
+Set `BOOKCRUNCH_EMBEDDINGS=fake` and `BOOKCRUNCH_QA=fake`.
+
+- `FakeEmbedder` turns a text into a bag of words: every lower-case word adds 1 to one of the 1,024
+  dimensions, chosen by its SHA-256 hash, and the sum is scaled to length 1. Texts that share
+  words are close, so retrieval with fake vectors finds the passages that use the question's
+  words. A text without words is hashed whole, so a vector is never zero. `input_tokens` is the
+  number of words, the cost is 0. Deterministic across processes.
+- `fake_embed_texts()` sends all texts to the embedder in one call, without batches.
+- `fake_answer_question()` answers with the first sentence of passage 1 (at most 40 words), cited
+  as `[1]`. Without passages it returns `answerable=False` with a fixed message in `language`. It
+  makes no LLM call and ignores `context_tokens`.
+- `retrieve_passages()` has no fake: it is one query on PostgreSQL with pgvector, and it works on
+  fake vectors as well as on real ones.
+
+**Do not mix vectors.** Fake vectors and the vectors of a real model cannot be compared. After
+changing `BOOKCRUNCH_EMBEDDINGS` or `EMBEDDING_MODEL`, the books embedded before must be embedded
+again (`embedding` set to `NULL`).
+
+### Decisions for 1.1
+
+| Question | Decision |
+|---|---|
+| Model context for answers | `answer_question()` gets `context_tokens` (default 8,192) and drops the least similar passages that do not fit, rather than sending a request that is too long for the model |
+| Language of the "no answer" message | `language`, the answer language chosen by the user (specification 7.2), not the language of the question |
+| An answerable answer without citations | Not allowed (TC-014): if every statement was removed, the answer is not answerable |
+| A fake for retrieval | No: retrieval needs PostgreSQL, and the fake vectors make it work without an embedding service |
+| Step of the question's embedding | `qa`, so the cost of a question is one step in `llm_usage`; the chunks use `embed` |
+| A zero vector | Rejected by `validate_embeddings()`: pgvector's cosine distance is undefined for it |
+
 ## Changelog
 
 | Version | Date | Change |
 |---|---|---|
 | 1.0 | 28.11.2026 | First version, from Daris Velović's draft 0.1 (25.11.2026) with the decisions of section 9; adds `NOTES_KINDS` / `needs_notes`, `budget_tokens` and the rule for invalid notes |
+| 1.1 | 02.12.2026 | Embeddings and questions (FR-010, FR-011), sections 11–14: `Embedder`, `EmbeddingResult`, `Passage`, `CitationDraft`, `AnswerDraft`, `embed_texts()`, `retrieve_passages()`, `answer_question()` with `context_tokens`, `validate_embeddings()`, `validate_answer()`, their fakes and getters (`BOOKCRUNCH_EMBEDDINGS`, `BOOKCRUNCH_QA`). Nothing of 1.0 changes |

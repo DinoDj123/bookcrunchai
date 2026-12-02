@@ -37,6 +37,16 @@ def completion(
     )
 
 
+def embeddings(
+    vectors: list[list[float]], *, input_tokens: int = 1000, with_usage: bool = True
+) -> SimpleNamespace:
+    """The parts of the SDK's CreateEmbeddingResponse that the embedder reads."""
+    return SimpleNamespace(
+        data=[SimpleNamespace(index=index, embedding=v) for index, v in enumerate(vectors)],
+        usage=SimpleNamespace(prompt_tokens=input_tokens) if with_usage else None,
+    )
+
+
 def status_error(
     status: int, *, retry_after: str | None = None, body: object | None = None
 ) -> openai.APIStatusError:
@@ -57,13 +67,14 @@ def timeout_error() -> openai.APITimeoutError:
 
 
 class FakeSdk:
-    """Stands in for openai.AsyncOpenAI. Each chat.completions.create() call takes the next item
-    of `outcomes`: an exception is raised, anything else is returned."""
+    """Stands in for openai.AsyncOpenAI. Each chat.completions.create() or embeddings.create()
+    call takes the next item of `outcomes`: an exception is raised, anything else is returned."""
 
     def __init__(self, outcomes: list[Any]) -> None:
         self._outcomes = list(outcomes)
         self.requests: list[dict[str, Any]] = []
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+        self.embeddings = SimpleNamespace(create=self._create)
 
     async def _create(self, **request: Any) -> Any:
         self.requests.append(request)

@@ -20,6 +20,7 @@ from app.parsing.fake import fake_parse_book
 from app.parsing.parser import parse_book
 from app.pipeline import (
     DEFAULT_NOTES_BUDGET_TOKENS,
+    EMBED_BATCH_SIZE,
     EMBEDDING_DIMENSIONS,
     MAX_CHUNK_WORDS,
     MAX_NOTES_WORDS,
@@ -528,13 +529,31 @@ def test_fake_vector_puts_texts_with_the_same_words_closer() -> None:
     assert cosine(question, same_words) > cosine(question, other_words)
 
 
+class CountingEmbedder(FakeEmbedder):
+    def __init__(self) -> None:
+        self.calls: list[int] = []  # the number of texts of every call
+
+    async def embed(self, *, step: UsageStep, model: str, texts):  # type: ignore[override]
+        self.calls.append(len(texts))
+        return await super().embed(step=step, model=model, texts=texts)
+
+
 @pytest.mark.anyio
-async def test_fake_embed_texts_uses_the_embedder() -> None:
-    texts = ["One text.", "Another text."]
-    embedder = FakeEmbedder()
-    vectors = await fake_embed_texts(texts, embedder=embedder, model="m", step=UsageStep.QA)
-    assert vectors == (fake_vector(texts[0]), fake_vector(texts[1]))
-    assert await fake_embed_texts([], embedder=embedder, model="m", step=UsageStep.QA) == ()
+async def test_fake_embed_texts_embeds_one_batch_in_one_call() -> None:
+    embedder = CountingEmbedder()
+    texts = [f"Text number {n}." for n in range(EMBED_BATCH_SIZE)]
+    vectors = await fake_embed_texts(texts, embedder=embedder, model="m", step=UsageStep.EMBED)
+    assert vectors == tuple(fake_vector(text) for text in texts)
+    assert embedder.calls == [EMBED_BATCH_SIZE]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("count", [0, EMBED_BATCH_SIZE + 1])
+async def test_fake_embed_texts_rejects_a_batch_of_the_wrong_size(count: int) -> None:
+    embedder = CountingEmbedder()
+    with pytest.raises(ValueError, match=f"got {count}"):
+        await fake_embed_texts(["x"] * count, embedder=embedder, model="m", step=UsageStep.QA)
+    assert embedder.calls == []
 
 
 # --------------------------------------------------------------------------- fake answers

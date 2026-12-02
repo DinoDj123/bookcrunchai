@@ -19,13 +19,17 @@ Which implementation is used is set by environment variables, like BOOKCRUNCH_PA
 retrieve_passages() has no fake: it is one query on PostgreSQL with pgvector.
 """
 
+from __future__ import annotations
+
 import os
+from typing import TYPE_CHECKING
 
 from .contract import (
     CITATION_MARKER,
     CONTRACT_VERSION,
     DEFAULT_CONTEXT_TOKENS,
     DEFAULT_NOTES_BUDGET_TOKENS,
+    EMBED_BATCH_SIZE,
     EMBEDDING_DIMENSIONS,
     MAX_CHUNK_WORDS,
     MAX_NOTES_WORDS,
@@ -39,8 +43,6 @@ from .contract import (
     ChunkChapterFn,
     ChunkDraft,
     CitationDraft,
-    Embedder,
-    EmbeddingResult,
     EmbedTextsFn,
     Passage,
     PipelineContractViolation,
@@ -53,6 +55,9 @@ from .contract import (
     validate_chunks,
     validate_embeddings,
 )
+
+if TYPE_CHECKING:
+    from app.llm.base import Embedder  # Daris's pull request
 
 
 def _implementation(variable: str) -> str:
@@ -123,6 +128,7 @@ __all__ = [
     "CONTRACT_VERSION",
     "DEFAULT_CONTEXT_TOKENS",
     "DEFAULT_NOTES_BUDGET_TOKENS",
+    "EMBED_BATCH_SIZE",
     "EMBEDDING_DIMENSIONS",
     "MAX_CHUNK_WORDS",
     "MAX_NOTES_WORDS",
@@ -137,8 +143,6 @@ __all__ = [
     "ChunkDraft",
     "CitationDraft",
     "EmbedTextsFn",
-    "Embedder",
-    "EmbeddingResult",
     "Passage",
     "PipelineContractViolation",
     "RetrievePassagesFn",

@@ -247,9 +247,9 @@ embedded, the nearest chunks of its book are retrieved, and the model answers on
 citing a verbatim quote for every statement.
 
 ```python
-from app.pipeline.contract import Embedder, Passage, AnswerDraft, RETRIEVAL_K, DEFAULT_CONTEXT_TOKENS
+from app.pipeline.contract import Passage, AnswerDraft, RETRIEVAL_K, DEFAULT_CONTEXT_TOKENS
 from app.db.models import UsageStep
-from app.llm.base import LLMClient
+from app.llm.base import Embedder, LLMClient
 
 async def embed_texts(
     texts: Sequence[str], *, embedder: Embedder, model: str, step: UsageStep
@@ -276,17 +276,19 @@ async def answer_question(
   | `get_retrieve_passages()` | — (no fake, section 14) | `retrieval.retrieve_passages` | — |
   | `get_answer_question()` | `fake_answer_question` | `qa.answer_question` | `BOOKCRUNCH_QA` |
 
-`Embedder` is a protocol like `LLMClient`: Track B implements it in `app/llm/`.
+`Embedder` (a protocol) and `EmbeddingResult` are defined in **`app/llm/base.py`**, next to
+`LLMClient`, by Track B; the contract imports them only for type hints. Until that pull request is
+merged, `fake.py` has its own `EmbeddingResult` with the same fields (marked TODO).
 
 ```python
-class Embedder(Protocol):
+class Embedder(Protocol):  # app/llm/base.py
     async def embed(self, *, step: UsageStep, model: str, texts: Sequence[str]) -> EmbeddingResult:
         """One vector per text, in the same order. Records the cost under step (llm_usage),
         raises LLMError and nothing else; retryable says whether a later try may work."""
 ```
 
 ```
-EmbeddingResult                 frozen dataclass
+EmbeddingResult                 frozen dataclass (app/llm/base.py)
 ├── vectors: tuple[tuple[float]]  one per text, in order
 ├── model: str
 ├── input_tokens: int             as the API returns them
@@ -315,8 +317,8 @@ AnswerDraft                     frozen dataclass
 ```
 
 Constants: `EMBEDDING_DIMENSIONS = 1024` (bge-m3, the size of `chunks.embedding`),
-`RETRIEVAL_K = 8`, `DEFAULT_CONTEXT_TOKENS = 8192`, `CITATION_MARKER` (the regular expression
-`\[(\d+)\]`).
+`EMBED_BATCH_SIZE = 32` (the most texts of one `embed_texts()` call), `RETRIEVAL_K = 8`,
+`DEFAULT_CONTEXT_TOKENS = 8192`, `CITATION_MARKER` (the regular expression `\[(\d+)\]`).
 
 **Markers are citation positions, not passage numbers.** Passage numbers exist only inside the
 prompt; `answer_question()` turns them into citations numbered 1..n in the order of first use.
@@ -350,12 +352,15 @@ At most ten problems are listed, then "… and N more".
 
 **`embed_texts()`** (FR-010)
 
-1. One vector per text, in the order of the texts. No texts: `()` and no call.
-2. Splits the texts into batches itself and calls `embedder.embed()` once per batch with the given
-   `step` and `model`. The batch size is Track A's choice.
+1. Takes **one batch** of `1..EMBED_BATCH_SIZE` texts and makes exactly one `embedder.embed()`
+   call with the given `step` and `model`. The caller splits the work into batches (section 13).
+   An empty batch or one over `EMBED_BATCH_SIZE` raises `ValueError` before any call: it is a bug
+   of the caller, not of the model.
+2. One vector per text, in the order of the texts.
 3. Sends the text as it is, without a prefix or an instruction, for chunks and questions alike,
    so their vectors are comparable.
-4. `LLMError` from the embedder is passed on unchanged. Any other exception is a bug.
+4. `LLMError` from the embedder is passed on unchanged. Any other exception (apart from the
+   `ValueError` of rule 1) is a bug.
 5. No database, no file writes, no global state; the only network access is through `embedder`.
 
 **`retrieve_passages()`** (FR-011)
@@ -367,14 +372,21 @@ At most ten problems are listed, then "… and N more".
    cosine distance.
 3. No distance threshold: whether the passages answer the question is decided by
    `answer_question()`.
-4. Reads only: no writes and no commit on `session`. Database errors are passed on unchanged.
+4. **Iterative scan.** Before the query, in the same transaction:
+   `SET LOCAL hnsw.iterative_scan = strict_order` (pgvector 0.8+). Without it the HNSW index looks
+   at only `hnsw.ef_search` (40) nearest chunks of **all** books and filters by `book_id`
+   afterwards, so a book among many others would get fewer than `k` passages, or none. If the
+   server does not know the parameter (pgvector < 0.8), the function rolls back to a savepoint,
+   continues without it and logs a warning.
+5. Reads only: no writes and no commit on `session`; `SET LOCAL` ends with the caller's
+   transaction. Database errors are passed on unchanged.
 
 **`answer_question()`** (FR-011)
 
 1. **Only from the passages.** Nothing that is not in them; `language` (`en` | `cnr`) is the
    language of the answer, and also of the message when the book does not answer the question.
-2. **Model and client.** `llm` is made by the caller (cost limit, retries and `llm_usage` already
-   handled); every call uses step `qa`. `model` is the caller's setting
+2. **Model and client.** `llm` is made by the caller (retries and `llm_usage` already handled;
+   step `qa` is outside the cost limit per book, section 13 rule 7); every call uses step `qa`. `model` is the caller's setting
    (`settings.llm_model_strong`).
 3. **Size of the request.** The input budget is `context_tokens − 900` (`max_tokens` of the answer,
    `MAX_ANSWER_TOKENS`) `− 300` (margin for the error of the estimate), counted with
@@ -411,11 +423,12 @@ a quote from a dropped passage is not verified.
    `settings.embedding_model` (`EMBEDDING_MODEL`, priced in `config/prices.json`).
 2. Stage `embedding` (`jobs.stage`) runs after `chunking` and before `chapter_notes`
    (specification Appendix C) and is committed before it starts.
-3. **Resumable.** Only chunks whose `embedding` is `NULL` are embedded, so a retried job skips the
-   chunks it already paid for. Call `embed_texts()` on groups of chunks (for example a chapter)
-   and commit each group as soon as it is stored.
+3. **Batches, resumable.** Only chunks whose `embedding` is `NULL` are embedded, so a retried job
+   skips the chunks it already paid for. The worker splits them into batches of at most
+   `EMBED_BATCH_SIZE` (in order of chapter and chunk position), calls `embed_texts()` once per
+   batch and commits each batch as soon as it is stored.
 4. Use `step=UsageStep.EMBED`.
-5. Call `validate_embeddings(vectors, len(texts))` before saving anything of a group.
+5. Call `validate_embeddings(vectors, len(texts))` before saving anything of a batch.
 6. Map the outcome:
 
    | Outcome | Job |
@@ -433,9 +446,13 @@ a quote from a dropped passage is not verified.
 
 1. The API checks ownership, that the book is `ready`, the question (1–500 characters) and the
    language (`en` | `cnr`) before any call.
-2. Embed the question with `get_embed_texts()`, the same embedder and model as the chunks, and
-   `step=UsageStep.QA` (its cost belongs to the question). `validate_embeddings(vectors, 1)`.
-3. `get_retrieve_passages()(session, book_id=..., query_vector=vectors[0])` with the default `k`.
+2. Embed the question with `get_embed_texts()` (a batch of one), the same embedder and model as
+   the chunks, and `step=UsageStep.QA` (its cost belongs to the question).
+   `validate_embeddings(vectors, 1)`.
+3. `get_retrieve_passages()(session, book_id=..., query_vector=vectors[0])` with the default `k`,
+   inside a transaction (the session's automatic one is enough), because the function sets
+   `hnsw.iterative_scan` with `SET LOCAL`. The database needs pgvector 0.8 or newer
+   (`pgvector/pgvector:pg17` has it).
 4. `get_answer_question()(question, passages, language=..., llm=..., model=settings.llm_model_strong,
    context_tokens=settings.llm_context_tokens)`.
 5. Call `validate_answer(draft, passages)` before saving. Store the `questions` row (`answer`,
@@ -451,6 +468,11 @@ a quote from a dropped passage is not verified.
    | `LLMError` with `retryable=False` | an error with `error.code` (status chosen by Track B, specification 7.2) |
    | `PipelineContractViolation`, any other exception | 500 `INTERNAL_ERROR`; logged as a bug for Track A |
 
+7. **Cost.** Step `qa` (the question's embedding and the answer) does **not** count towards the
+   cost limit per book (`BOOK_COST_LIMIT_USD`, FR-017), but every call is still recorded in
+   `llm_usage`. The protection against cost from questions is a rate limit on
+   `POST /questions` per user and the credit limit on the API key.
+
 ## 14. Fakes for embeddings and questions
 
 Set `BOOKCRUNCH_EMBEDDINGS=fake` and `BOOKCRUNCH_QA=fake`.
@@ -460,7 +482,8 @@ Set `BOOKCRUNCH_EMBEDDINGS=fake` and `BOOKCRUNCH_QA=fake`.
   words are close, so retrieval with fake vectors finds the passages that use the question's
   words. A text without words is hashed whole, so a vector is never zero. `input_tokens` is the
   number of words, the cost is 0. Deterministic across processes.
-- `fake_embed_texts()` sends all texts to the embedder in one call, without batches.
+- `fake_embed_texts()` follows the same batch rule as `embed_texts()`: 1..`EMBED_BATCH_SIZE`
+  texts in one call to the embedder, `ValueError` otherwise.
 - `fake_answer_question()` answers with the first sentence of passage 1 (at most 40 words), cited
   as `[1]`. Without passages it returns `answerable=False` with a fixed message in `language`. It
   makes no LLM call and ignores `context_tokens`.
@@ -481,10 +504,14 @@ again (`embedding` set to `NULL`).
 | A fake for retrieval | No: retrieval needs PostgreSQL, and the fake vectors make it work without an embedding service |
 | Step of the question's embedding | `qa`, so the cost of a question is one step in `llm_usage`; the chunks use `embed` |
 | A zero vector | Rejected by `validate_embeddings()`: pgvector's cosine distance is undefined for it |
+| Where `Embedder` and `EmbeddingResult` live | `app/llm/base.py`, next to `LLMClient` (Track B): they describe a client, like `LLMClient` and `LLMResult` |
+| Who splits into batches | The worker, in batches of `EMBED_BATCH_SIZE = 32`, committing each: a retried job loses at most one batch. `embed_texts()` embeds one batch |
+| Cost of questions | Step `qa` is outside the cost limit per book (a question must not fail because the book was expensive to process); a rate limit per user and the key's credit limit protect it instead |
+| Retrieval of one book with HNSW | `SET LOCAL hnsw.iterative_scan = strict_order`, so filtering by `book_id` still gives `k` passages in exact order |
 
 ## Changelog
 
 | Version | Date | Change |
 |---|---|---|
 | 1.0 | 28.11.2026 | First version, from Daris Velović's draft 0.1 (25.11.2026) with the decisions of section 9; adds `NOTES_KINDS` / `needs_notes`, `budget_tokens` and the rule for invalid notes |
-| 1.1 | 02.12.2026 | Embeddings and questions (FR-010, FR-011), sections 11–14: `Embedder`, `EmbeddingResult`, `Passage`, `CitationDraft`, `AnswerDraft`, `embed_texts()`, `retrieve_passages()`, `answer_question()` with `context_tokens`, `validate_embeddings()`, `validate_answer()`, their fakes and getters (`BOOKCRUNCH_EMBEDDINGS`, `BOOKCRUNCH_QA`). Nothing of 1.0 changes |
+| 1.1 | 02.12.2026 | Embeddings and questions (FR-010, FR-011), sections 11–14: `Passage`, `CitationDraft`, `AnswerDraft` (`Embedder` and `EmbeddingResult` in `app/llm/base.py`), `EMBED_BATCH_SIZE`, `embed_texts()` for one batch, `retrieve_passages()` with the iterative scan, `answer_question()` with `context_tokens`, `validate_embeddings()`, `validate_answer()`, their fakes and getters (`BOOKCRUNCH_EMBEDDINGS`, `BOOKCRUNCH_QA`). Nothing of 1.0 changes |

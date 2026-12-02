@@ -15,6 +15,7 @@ import math
 import os
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -22,21 +23,29 @@ from app.parsing import Chapter, count_words
 
 from .contract import (
     DEFAULT_CONTEXT_TOKENS,
+    EMBED_BATCH_SIZE,
     EMBEDDING_DIMENSIONS,
     MAX_CHUNK_WORDS,
     AnswerDraft,
     ChapterForNotes,
     ChunkDraft,
     CitationDraft,
-    Embedder,
-    EmbeddingResult,
     Passage,
     estimate_tokens,
 )
 
 if TYPE_CHECKING:
     from app.db.models import UsageStep
-    from app.llm.base import LLMClient
+    from app.llm.base import Embedder, LLMClient
+
+
+# TODO: remove when app.llm.base has it (Daris's PR), and import it from there.
+@dataclass(frozen=True)
+class EmbeddingResult:
+    vectors: tuple[tuple[float, ...], ...]  # one per text, in the order of the texts
+    model: str
+    input_tokens: int
+    cost_usd: Decimal
 
 
 def _chunk(position: int, text: str, page: int | None) -> ChunkDraft:
@@ -110,9 +119,9 @@ class FakeEmbedder:
 async def fake_embed_texts(
     texts: Sequence[str], *, embedder: Embedder, model: str, step: UsageStep
 ) -> tuple[tuple[float, ...], ...]:
-    """All texts in one call to embedder, without batches."""
-    if not texts:
-        return ()
+    """One batch in one call to embedder, like the real embed_texts()."""
+    if not 1 <= len(texts) <= EMBED_BATCH_SIZE:
+        raise ValueError(f"embed_texts() takes 1..{EMBED_BATCH_SIZE} texts, got {len(texts)}")
     result = await embedder.embed(step=step, model=model, texts=list(texts))
     return result.vectors
 

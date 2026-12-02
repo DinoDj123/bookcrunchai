@@ -15,7 +15,6 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
@@ -26,7 +25,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from app.db.models import UsageStep
-    from app.llm.base import LLMClient
+    from app.llm.base import Embedder, LLMClient  # Embedder: Daris's pull request
 
 CONTRACT_VERSION = "1.1"
 
@@ -177,6 +176,7 @@ def validate_chapter_notes(notes: str) -> None:
 
 EMBEDDING_DIMENSIONS = 1024  # BAAI bge-m3 (FR-010); the size of chunks.embedding
 RETRIEVAL_K = 8  # passages retrieved for a question (FR-011)
+EMBED_BATCH_SIZE = 32  # the most texts of one embed_texts() call
 
 # Context of the model in tokens. The worker and the API pass settings.llm_context_tokens; this is
 # the default of answer_question() (the same value as in write_book_summary()).
@@ -186,23 +186,8 @@ DEFAULT_CONTEXT_TOKENS = 8192
 CITATION_MARKER = re.compile(r"\[(\d+)\]")
 
 
-@dataclass(frozen=True, slots=True)
-class EmbeddingResult:
-    vectors: tuple[tuple[float, ...], ...]  # one per text, in the order of the texts
-    model: str
-    input_tokens: int  # as the API returns them (llm_usage)
-    cost_usd: Decimal
-
-
-class Embedder(Protocol):
-    async def embed(self, *, step: UsageStep, model: str, texts: Sequence[str]) -> EmbeddingResult:
-        """Embed every text: one vector per text, in the same order.
-
-        step says what the call is for and is stored with its cost (llm_usage.step), like
-        LLMClient.complete(). Raises LLMError and nothing else for a failed call; its retryable
-        says whether trying again later may work.
-        """
-        ...
+# Embedder and EmbeddingResult are defined in app.llm.base, next to LLMClient: Track B implements
+# them (docs/contracts/pipeline.md, section 11).
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,8 +218,9 @@ class AnswerDraft:
 
 
 class EmbedTextsFn(Protocol):
-    """One vector per text, in order. Splits the texts into batches itself; LLMError from the
-    embedder is passed on unchanged."""
+    """Embeds ONE batch in one call to embedder: one vector per text, in order. The caller splits
+    the texts into batches; 1..EMBED_BATCH_SIZE texts, otherwise ValueError (a bug of the
+    caller). LLMError from the embedder is passed on unchanged."""
 
     async def __call__(
         self, texts: Sequence[str], *, embedder: Embedder, model: str, step: UsageStep

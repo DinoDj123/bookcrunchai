@@ -1,4 +1,4 @@
-"""embed_texts(): embeddings of chunks and questions in batches (FR-010).
+"""embed_texts(): the embeddings of one batch of chunks or of a question (FR-010).
 
 A skeleton for pipeline contract 1.1; the implementation follows in its own pull request. Until
 then the worker and the API use BOOKCRUNCH_EMBEDDINGS=fake.
@@ -11,8 +11,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from app.db.models import UsageStep
-
-    from .contract import Embedder
+    from app.llm.base import Embedder  # Daris's pull request
 
 
 async def embed_texts(

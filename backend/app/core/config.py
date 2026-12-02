@@ -74,6 +74,12 @@ class Settings(BaseSettings):
     # so the chunks of a book and the questions about it get their vectors from the same server
     # (app.llm.embedder). Empty: the server decides; Ollama has no providers.
     embedding_provider: str | None = None
+    # The texts of one embeddings request together, in estimated tokens (chunks.token_count). The
+    # worker sends at most 32 chunks per request (pipeline contract), which can be 16,000 tokens;
+    # OpenRouter's DeepInfra endpoint refuses a request over the model's context of 8,192 tokens
+    # with 404 "No endpoints found" (measured 02.12.2026: 7,943 tokens pass, 9,873 do not). 6,000
+    # leaves room for the error of the estimate, which is larger for Montenegrin text.
+    embedding_batch_tokens: int = 6000
 
     # Rate limits (section 4.2, app.api.rate_limit): login attempts per client address per minute,
     # uploads per user per hour.

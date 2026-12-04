@@ -268,6 +268,56 @@ async def test_cost_limit_counts_calls_of_earlier_jobs_of_the_same_book(
     assert sdk.requests == []
 
 
+async def test_a_question_is_answered_although_the_book_has_reached_its_cost_limit(
+    session: AsyncSession, session_factory: async_sessionmaker[AsyncSession], book: Book
+) -> None:
+    """Step qa is outside the cost limit per book (pipeline contract 13.7): a question must not
+    fail because the book was expensive to process. The call is still recorded."""
+    session.add(
+        LlmUsage(
+            book_id=book.id,
+            step="map",
+            model=MODEL,
+            input_tokens=1,
+            output_tokens=1,
+            cost_usd=Decimal("2.50"),
+        )
+    )
+    await session.flush()
+    sdk = FakeSdk([completion("the answer")])
+
+    result = await complete(
+        make_client(sdk, session_factory, book, cost_limit="2.00"), step=UsageStep.QA
+    )
+
+    assert result.text == "the answer"
+    assert sorted(row.step for row in await usage_rows(session, book)) == ["map", "qa"]
+
+
+async def test_the_cost_of_questions_does_not_count_towards_the_limit(
+    session: AsyncSession, session_factory: async_sessionmaker[AsyncSession], book: Book
+) -> None:
+    """Otherwise many questions about a book would block its later summaries."""
+    session.add(
+        LlmUsage(
+            book_id=book.id,
+            step="qa",
+            model=MODEL,
+            input_tokens=1,
+            output_tokens=1,
+            cost_usd=Decimal("2.50"),
+        )
+    )
+    await session.flush()
+    sdk = FakeSdk([completion("the summary")])
+
+    result = await complete(
+        make_client(sdk, session_factory, book, cost_limit="2.00"), step=UsageStep.REDUCE
+    )
+
+    assert result.text == "the summary"
+
+
 async def test_cost_of_another_book_does_not_count(
     session: AsyncSession, session_factory: async_sessionmaker[AsyncSession], book: Book
 ) -> None:

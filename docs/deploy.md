@@ -103,6 +103,8 @@ value. Secrets are set only in Railway, never in the repository.
 | `LLM_BASE_URL` | `https://openrouter.ai/api/v1`. Railway has no GPU, so the models run at OpenRouter, a hosted provider of open-weight models (specification 5.5), not in Ollama. |
 | `LLM_API_KEY` | An OpenRouter key made for the demo only, with a credit limit set on the key in OpenRouter. Not a developer's own key. |
 | `LLM_MODEL_FAST` | `google/gemma-4-26b-a4b-it` (chapter notes) |
+| `EMBEDDING_MODEL` | `baai/bge-m3` (embeddings of the chunks and of the questions, FR-010), through the same OpenRouter key. Railway's Trial has room for 5 services and all 5 are used, so bge-m3 does not run in Ollama as one more service. |
+| `EMBEDDING_PROVIDER` | `DeepInfra`. OpenRouter serves bge-m3 from more than one provider; fixing one gives the chunks and the questions vectors from the same server. If it is down, embedding and questions fail until it is back or the value is changed; after a change, check a question on a demo book. Check with `python scripts/llm_smoke.py embedding`. |
 | `LLM_MODEL_STRONG` | `google/gemma-4-31b-it` (book summary). Both are the models of the first measurements (30.11.2026). Every model named here needs a price in `backend/config/prices.json`; without one the book fails with `LLM_REQUEST_FAILED` before any call. |
 
 **proxy**
@@ -144,6 +146,22 @@ curl -i https://<name>.up.railway.app/api/v1/health      # 200 {"status":"ok"}
 ```
 
 Then open the address in a browser, register and upload a small EPUB.
+
+**Once, after the embedding stage is deployed** (and again after a change of `EMBEDDING_MODEL`):
+the books that are already `ready` have no embeddings, so questions about them would find no
+passage. Set `EMBEDDING_MODEL` and `EMBEDDING_PROVIDER` first, then from a shell in the `backend`
+service (`railway ssh`):
+
+```bash
+python scripts/llm_smoke.py embedding      # 1024 dimensions, the fixed provider
+python scripts/embed_existing_books.py     # embeds every ready book that has no embeddings
+```
+
+The script embeds those books itself and prints each one (about 0.002 USD for the largest test
+book); nothing is parsed again and no notes are written again. No book changes its status: a book
+whose embedding fails stays `ready` with its summaries, is listed at the end with the reason, and
+the script ends with exit code 1. Questions about it are refused until it has every vector; run
+the script again to continue.
 
 ## If something goes wrong
 

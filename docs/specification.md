@@ -1057,6 +1057,17 @@ Details of the main endpoints:
 
 | **Field** | **Value** |
 |--|--|
+| **Endpoint** | GET /api/v1/books/{id}/chapters/{position} |
+| **Description** | The text of one chapter for the chapter reader, as its chunks in reading order. It is the target of a citation (chunk_id, FR-011) and of a key idea (chapter_position, FR-009). Works in any status of the book once the chapter exists, because chapters and their chunks are stored together. |
+| **Auth Required** | Yes – session cookie |
+| **Path Parameters** | id: UUID – book ID; position: integer – the chapter’s position, as in GET /chapters |
+| **Query Parameters** | None |
+| **Request Body** | N/A |
+| **Success Response** | 200 OK – { position, title, kind, word_count, previous, next, chunks: [ { id, position, text, page_start } ] }. previous and next are { position, title } of the neighbouring chapters, null at either end of the book. text is whole paragraphs joined with a blank line ("\n\n", pipeline contract section 2), so the reader shows them as paragraphs; page_start is null for EPUB. |
+| **Error Responses** | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users; demo books can be read), 404 CHAPTER_NOT_FOUND (no chapter at this position), 422 VALIDATION_ERROR (id is not a UUID or position is not an integer) |
+
+| **Field** | **Value** |
+|--|--|
 | **Endpoint** | GET /api/v1/books/{id}/usage |
 | **Description** | Tokens and estimated cost of the book by pipeline step and in total (FR-013). |
 | **Auth Required** | Yes – session cookie |

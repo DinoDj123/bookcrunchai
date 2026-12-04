@@ -604,7 +604,7 @@ The figures below are initial targets. They will be compared with measurements i
 
 - **Transport:** HTTPS in the deployed environment (terminated by Railway); CORS limited to the application origin.
 
-- **Abuse limits:** rate limits on login, registration, upload, summary and question endpoints. Login and registration are limited per client address (10 and 5 per minute), upload and started summary jobs per user (20 per hour each). The address is the one the proxy saw; a forwarding header sent by the client is not trusted.
+- **Abuse limits:** rate limits on login, registration, upload, summary and question endpoints. Login and registration are limited per client address (10 and 5 per minute), upload and started summary jobs per user (20 per hour each), questions per user (30 per hour; every accepted question counts, also one that fails afterwards). The address is the one the proxy saw; a forwarding header sent by the client is not trusted.
 
 - **Privacy and copyright:** uploaded books are processed only for the uploading user and are never shared; the demo library contains only public-domain books.
 
@@ -1376,6 +1376,7 @@ Both members are full-stack developers. Work is split into two tracks that touch
 | 1.6 | 27.11.2026 | Daris Velović | Mentors’ answers recorded (Appendix E). Open-weight models through an OpenAI-compatible API instead of the Claude API, and bge-m3 instead of Voyage AI for embeddings (1.4, FR-010, FR-013, 5.3, 5.4, 9, 10, Appendix D). Hosting on Railway (4.2, 4.5, 5.3, 5.5). Authentication, PyMuPDF licence, evaluation sample size and English interface confirmed (FR-001, 4.4, 7.3, 9). Final presentation on 14.12.2026 and feature freeze on 11.12.2026 (11.1). New and changed risks (11.3) |
 | 1.7 | 28.11.2026 | Dino Đerekerac | Proposal (Track A), to be agreed: book summary (reduce step) implemented. Input budget of 6,000 tokens, configurable, for models with an 8K context (FR-007); grouped reduce when the notes do not fit one request, word shares, validation and the soft length rule (FR-008); decisions on the grouped reduce and the summary length (Appendix D). Output of one request limited to 1,100 words and its input to the model context (8,192 by default), rules for the worker: no second validation, a skipped chapter fails, the length only warns (FR-008, Appendix D) |
 | 1.8 | 02.12.2026 | Daris Velović | Proposal (Track B), to be agreed: embeddings through OpenRouter (baai/bge-m3) with a fixed provider instead of Ollama as one more Railway service (5.5, Appendix D). Questions are outside the cost cap per book (FR-017, Appendix D) |
+| 1.9 | 04.12.2026 | Daris Velović | Proposal (Track B), to be agreed: questions API implemented. Rate limit of 30 questions per hour per user (4.2, 7.2); POST /questions described in full: 409 BOOK_NOT_READY also for a ready book with a passage without an embedding, 502 LLM_REQUEST_FAILED for a request the model refuses, 500 INTERNAL_ERROR, nothing stored on failure (7.2); response of GET /questions defined: the user’s own questions with citations, the latest 100, oldest first (7.2); 502 added to the standard status codes (7.1) |
 
 # Appendices
 

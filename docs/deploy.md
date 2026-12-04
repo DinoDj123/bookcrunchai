@@ -174,7 +174,9 @@ does not depend on the plan.
 (`backend/app/worker/backup.py`) and writes the whole database to
 `/data/storage/backups/bookcrunch_<date>_<time>.dump` on the volume of the `backend` service. The
 newest 7 dumps are kept. A dump that fails leaves no file and removes none of the older ones; the
-log then has a line starting with `Database dump failed`.
+log then has a line starting with `Database dump failed`. A dump cut short by a deployment is
+made again by the new worker about a minute after it starts (`cron:backup_database() try=2` in
+the log). The hour is UTC whatever time zone the service is in.
 
 **What is not covered.**
 

@@ -128,3 +128,9 @@ export function uploadBook(file: File): Promise<UploadResult> {
 export function retryBook(id: string): Promise<UploadResult> {
   return apiFetch(`/books/${id}/retry`, { method: "POST" });
 }
+
+/** Deletes an own book with its summaries, answers and file (FR-015). The API refuses a demo book
+ *  (409 DEMO_BOOK) and a book whose job is running (409 BOOK_BUSY). */
+export function deleteBook(id: string): Promise<void> {
+  return apiFetch(`/books/${id}`, { method: "DELETE" });
+}

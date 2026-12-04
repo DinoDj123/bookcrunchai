@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { AnswerView } from "@/components/ask/AnswerView";
 import { OptionGroup } from "@/components/summary/OptionGroup";
@@ -27,20 +28,17 @@ const LANGUAGES = [
 
 type Request = { question: string; language: AnswerLanguage };
 
-/** A question that failed. `retry` offers to send the same question again: only where that can
- *  help (the model was not reachable, the connection was lost). */
-type Failure = { title: string; message: string; retry: boolean; request: Request };
+/** A question that failed. `retry`: asking again can help (the model was not reachable, the
+ *  connection was lost). Such a failure is a toast with Try again (section 8.3); any other stays
+ *  on screen next to the box, because it does not pass by itself (a 429 that says "in 30
+ *  minutes", a book that is not ready, a request the model refuses). */
+type Failure = { title: string; message: string; retry: boolean };
 
 /** The error answers of POST /questions (specification 7.2) in words for the user. Nothing is
  *  stored when a question fails, so the question stays in the box. */
-function failureFor(error: unknown, request: Request): Failure {
+function failureFor(error: unknown): Failure {
   const code = error instanceof ApiError ? error.code : "";
-  const failure = (title: string, message: string, retry: boolean) => ({
-    title,
-    message,
-    retry,
-    request,
-  });
+  const failure = (title: string, message: string, retry: boolean) => ({ title, message, retry });
   switch (code) {
     case "BOOK_NOT_READY":
       // Also a ready book whose passages are not all indexed for search yet.
@@ -61,7 +59,7 @@ function failureFor(error: unknown, request: Request): Failure {
       return failure(
         "The answer could not be written",
         "The language model refused the request, so asking again will not help. The problem " +
-          "is on our side; please try again later.",
+          "is on our side, not in your question.",
         false,
       );
     case "VALIDATION_ERROR":
@@ -94,7 +92,8 @@ type Props = { bookId: string; bookStatus: BookStatus };
  * The Ask tab of the book page (UC-003, FR-011): the question history of this book, oldest first,
  * and a box for a new question with the language of the answer. An answer takes up to about 15
  * seconds (section 4.1); until it arrives the question is shown as pending and cannot be sent
- * twice. A failed question stays in the box with the reason and, where it can help, Try again.
+ * twice. A failed question stays in the box; the reason is a toast with Try again where asking
+ * again can help, and a message next to the box where it cannot.
  */
 export function AskTab({ bookId, bookStatus }: Props) {
   const [history, setHistory] = useState<AskedQuestion[] | null>(null);
@@ -151,7 +150,15 @@ export function AskTab({ bookId, bookStatus }: Props) {
       setQuestion("");
       setFocused(questionAnchor(answer.id));
     } catch (caught) {
-      setFailure(failureFor(caught, request));
+      const failed = failureFor(caught);
+      if (failed.retry) {
+        toast.error(failed.title, {
+          description: failed.message,
+          action: { label: "Try again", onClick: () => void send(request) },
+        });
+      } else {
+        setFailure(failed);
+      }
     } finally {
       sending.current = false;
       setPending(null);
@@ -241,16 +248,6 @@ export function AskTab({ bookId, bookStatus }: Props) {
         <Alert variant="destructive" aria-live="assertive">
           <AlertTitle>{failure.title}</AlertTitle>
           <AlertDescription>{failure.message}</AlertDescription>
-          {failure.retry && (
-            <Button
-              variant="outline"
-              className="mt-2 h-9 w-fit"
-              disabled={pending !== null}
-              onClick={() => void send(failure.request)}
-            >
-              Try again
-            </Button>
-          )}
         </Alert>
       )}
 

@@ -341,6 +341,32 @@ the plan the demo runs on. Not deployed yet.
   `google/gemma-4-31b-it`. The limit is counted when a question is accepted, in one step with the
   check, so questions sent at the same moment cannot pass it together; a question that fails
   afterwards still counts, as it may have cost something already.
+- **The chapter reader is its own page**, `/books/<id>/chapters/<position>`, not part of the
+  Contents tab. Specification 5.3 lists it as a page next to the book page, and the wireframe
+  (8.1) shows a single column of text, which a list of chapters with tabs above it is not. Its
+  own address can be shared and reloaded, and the browser's Back works. Key ideas (FR-009) and
+  the entries of the Contents tab link to it. A citation link adds
+  `?chunk=…&cite=…&quote=…&question=…`: the reader highlights that passage with the citation's
+  number, marks the quote in it and scrolls to it. Rejected: the reader inside the Contents tab
+  (the book's header and tabs would sit above every chapter, and a citation in the Ask tab would
+  have to switch tabs and lose its place) and reading the quote from `GET /questions` by
+  question ID (one more request for every citation, for text the link already has).
+- **The quote is found with whitespace collapsed** (`frontend/src/lib/quote.ts`), exactly as
+  `validate_answer()` checked it (pipeline contract 11, rule 5), and mapped back to the original
+  text, so a quote that runs across the blank line between two paragraphs is marked in both. If
+  it is still not found, the whole passage stays highlighted.
+- **Back from the reader returns to the answer.** A citation link writes `#question-<id>` into the
+  book page's address (`history.replaceState`) before the reader opens, and the reader's
+  "Back to the answer" goes there; the book page opens the Ask tab at that answer. Next.js keeps
+  the book page's state while the reader is open, so the Ask tab also remembers which answer was
+  opened. The older `#chapter-<n>` anchor now only brings a reloaded book page to the chapter in
+  the Contents tab.
+- **Errors of a question: a toast only where asking again can help.** Section 8.3 asks for toasts
+  with a retry action; the Ask tab uses one, with Try again, for `LLM_UNAVAILABLE`, a lost
+  connection and a 500. The other errors (409 `BOOK_NOT_READY`, 429, `LLM_REQUEST_FAILED`, 422)
+  stay on screen next to the question box instead, because they do not pass by themselves and a
+  toast would disappear while the user reads "try again in 30 minutes". Either way the question
+  stays in the box, as nothing was stored.
 - **Retry queues the failed job again under the same ID** instead of creating a new job. The
   same file uploaded again only returns the failed book (de-duplication), so
   `POST /books/{id}/retry` is the only way to process it again. If the job cannot be queued

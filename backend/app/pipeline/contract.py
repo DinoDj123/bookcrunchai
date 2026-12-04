@@ -1,8 +1,9 @@
-"""Pipeline contract (chunk_chapter and write_chapter_notes), version 1.0.
+"""Pipeline contract (chunking, chapter notes, embeddings, questions), version 1.1.
 
 This file is shared between the two tracks:
-  - Track A (LLM pipeline, Dino) produces the chunks of a chapter and the chapter notes.
-  - Track B (worker, API, database, Daris) stores them.
+  - Track A (LLM pipeline, Dino) produces the chunks of a chapter and the chapter notes, embeds
+    texts, retrieves the passages for a question and answers it with citations.
+  - Track B (worker, API, database, Daris) stores them and provides the clients (LLM, embeddings).
 
 Do not change this file without the agreement of both developers.
 Every change bumps CONTRACT_VERSION and is described in docs/contracts/pipeline.md.
@@ -11,16 +12,22 @@ Every change bumps CONTRACT_VERSION and is described in docs/contracts/pipeline.
 from __future__ import annotations
 
 import math
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
+from uuid import UUID
 
 from app.parsing import Chapter, ChapterKind, count_words
 
 if TYPE_CHECKING:
     # Only for type hints: app.llm comes with the LLM client (pull requests #13 and #19).
-    from app.llm.base import LLMClient
+    from sqlalchemy.ext.asyncio import AsyncSession
 
-CONTRACT_VERSION = "1.0"
+    from app.db.models import UsageStep
+    from app.llm.base import Embedder, LLMClient  # Embedder: Daris's pull request
+
+CONTRACT_VERSION = "1.1"
 
 PARAGRAPH_SEPARATOR = "\n\n"  # between the paragraphs of a chunk
 TARGET_CHUNK_WORDS = 350  # FR-006
@@ -163,3 +170,162 @@ def validate_chapter_notes(notes: str) -> None:
         raise PipelineContractViolation(
             [f"chapter notes have {words} words, more than {MAX_NOTES_WORDS}"]
         )
+
+
+# =========================================================================== 1.1: embeddings, Q&A
+
+EMBEDDING_DIMENSIONS = 1024  # BAAI bge-m3 (FR-010); the size of chunks.embedding
+RETRIEVAL_K = 8  # passages retrieved for a question (FR-011)
+EMBED_BATCH_SIZE = 32  # the most texts of one embed_texts() call
+
+# Context of the model in tokens. The worker and the API pass settings.llm_context_tokens; this is
+# the default of answer_question() (the same value as in write_book_summary()).
+DEFAULT_CONTEXT_TOKENS = 8192
+
+# A citation marker in an answer: [1], [2] ... Several are written one after another: [1][3].
+CITATION_MARKER = re.compile(r"\[(\d+)\]")
+
+
+# Embedder and EmbeddingResult are defined in app.llm.base, next to LLMClient: Track B implements
+# them (docs/contracts/pipeline.md, section 11).
+
+
+@dataclass(frozen=True, slots=True)
+class Passage:
+    number: int  # 1..k, the most similar first
+    chunk_id: UUID
+    chapter_position: int
+    chapter_title: str
+    chunk_position: int
+    text: str  # chunks.text
+    page_start: int | None  # chunks.page_start
+    distance: float  # cosine distance to the question; 0 = the same direction
+
+
+@dataclass(frozen=True, slots=True)
+class CitationDraft:
+    position: int  # 1..n: the marker [position] in the answer
+    chunk_id: UUID  # the chunk of one of the passages
+    quote: str  # verbatim from that chunk's text
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerDraft:
+    answer: str  # the answer with markers [1], [2] ...; or why the book does not answer it
+    answerable: bool  # False: the book does not answer the question, and there are no citations
+    citations: tuple[CitationDraft, ...]
+    warnings: tuple[str, ...]  # for the log: statements removed, passages dropped ...
+
+
+class EmbedTextsFn(Protocol):
+    """Embeds ONE batch in one call to embedder: one vector per text, in order. The caller splits
+    the texts into batches; 1..EMBED_BATCH_SIZE texts, otherwise ValueError (a bug of the
+    caller). LLMError from the embedder is passed on unchanged."""
+
+    async def __call__(
+        self, texts: Sequence[str], *, embedder: Embedder, model: str, step: UsageStep
+    ) -> tuple[tuple[float, ...], ...]: ...
+
+
+class RetrievePassagesFn(Protocol):
+    """The k chunks of the book nearest to query_vector by cosine distance, numbered 1..m
+    (m <= k) from the most similar. Only chunks that have an embedding. Reads only."""
+
+    async def __call__(
+        self,
+        session: AsyncSession,
+        *,
+        book_id: UUID,
+        query_vector: Sequence[float],
+        k: int = RETRIEVAL_K,
+    ) -> tuple[Passage, ...]: ...
+
+
+class AnswerQuestionFn(Protocol):
+    """Answers question only from passages, in language (en | cnr), and returns a draft that
+    passes validate_answer(). Asks once more when the model's JSON is invalid; LLMError from llm
+    is passed on unchanged. When no passage answers the question: answerable=False and a short
+    message in language, nothing invented. Passages that do not fit context_tokens are dropped,
+    the least similar first (docs/contracts/pipeline.md, section 12)."""
+
+    async def __call__(
+        self,
+        question: str,
+        passages: tuple[Passage, ...],
+        *,
+        language: str,
+        llm: LLMClient,
+        model: str,
+        context_tokens: int = DEFAULT_CONTEXT_TOKENS,
+    ) -> AnswerDraft: ...
+
+
+MAX_LISTED_VECTOR_PROBLEMS = 10  # a whole book of bad vectors would make an unreadable error
+
+
+def validate_embeddings(vectors: Sequence[Sequence[float]], expected_count: int) -> None:
+    """expected_count vectors, each of EMBEDDING_DIMENSIONS finite numbers, not all zero (a zero
+    vector has no direction, so its cosine distance is undefined). Raises
+    PipelineContractViolation with every problem found."""
+    if len(vectors) != expected_count:
+        raise PipelineContractViolation([f"{len(vectors)} vectors for {expected_count} texts"])
+    problems: list[str] = []
+    for index, vector in enumerate(vectors, start=1):
+        if len(vector) != EMBEDDING_DIMENSIONS:
+            problems.append(f"vector {index}: {len(vector)} dimensions, not {EMBEDDING_DIMENSIONS}")
+        elif not all(_finite_number(value) for value in vector):
+            problems.append(f"vector {index}: not all values are finite numbers")
+        elif not any(vector):
+            problems.append(f"vector {index}: all zero")
+    if problems:
+        hidden = len(problems) - MAX_LISTED_VECTOR_PROBLEMS
+        if hidden > 0:
+            problems = problems[:MAX_LISTED_VECTOR_PROBLEMS] + [f"... and {hidden} more"]
+        raise PipelineContractViolation(problems)
+
+
+def _finite_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _collapse_spaces(text: str) -> str:
+    return " ".join(text.split())
+
+
+def validate_answer(draft: AnswerDraft, passages: Sequence[Passage]) -> None:
+    """Checks every rule of section 11 of the contract that can be checked. Raises
+    PipelineContractViolation with every problem found."""
+    if not isinstance(draft.answer, str) or not draft.answer.strip():
+        raise PipelineContractViolation(["the answer is empty"])
+    if not isinstance(draft.citations, tuple):
+        raise PipelineContractViolation(["citations must be a tuple"])
+    problems: list[str] = []
+
+    positions = [citation.position for citation in draft.citations]
+    if positions != list(range(1, len(positions) + 1)):
+        problems.append(f"citation positions must be 1..{len(positions)}, got {positions}")
+
+    markers = {int(number) for number in CITATION_MARKER.findall(draft.answer)}
+    if missing := sorted(markers - set(positions)):
+        problems.append(f"markers without a citation: {missing}")
+    if unused := sorted(set(positions) - markers):
+        problems.append(f"citations without a marker in the answer: {unused}")
+
+    if draft.answerable and not draft.citations:
+        problems.append("an answerable answer needs at least one citation")
+    if not draft.answerable and draft.citations:
+        problems.append("an unanswerable answer must have no citations")
+
+    texts = {passage.chunk_id: _collapse_spaces(passage.text) for passage in passages}
+    for citation in draft.citations:
+        label = f"citation {citation.position}"
+        quote = _collapse_spaces(citation.quote) if isinstance(citation.quote, str) else ""
+        if citation.chunk_id not in texts:
+            problems.append(f"{label}: chunk {citation.chunk_id} is not one of the passages")
+        elif not quote:
+            problems.append(f"{label}: the quote is empty")
+        elif quote not in texts[citation.chunk_id]:
+            problems.append(f"{label}: the quote is not in the text of its chunk")
+
+    if problems:
+        raise PipelineContractViolation(problems)

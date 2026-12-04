@@ -48,6 +48,10 @@ docker compose run --rm api alembic upgrade head
 
 Stop with `docker compose down` (add `-v` to delete the database and uploaded files).
 
+To fill the demo library (FR-015) with the three public-domain test books and all their summaries:
+`docker compose exec api python scripts/seed_demo.py --wait`. The worker processes them with the
+configured models, so this takes a while and calls the LLM; running it again is safe.
+
 ## Develop without rebuilding images
 
 Run only PostgreSQL and Redis in Docker and the rest on your machine with hot reload:
@@ -297,6 +301,14 @@ the plan the demo runs on. Not deployed yet.
   would have to stay reachable from the internet) and one more Railway service uploading to an
   S3 bucket (one more account to pay for). The dumps do not survive the loss of the Railway
   project; a manual copy before the feature freeze covers that (docs/deploy.md).
+- **Demo books come from a script, not from an admin account** (`backend/scripts/seed_demo.py`,
+  `app/worker/demo_seed.py`). They belong to a seed user `demo@bookcrunch.invalid` with a random
+  password that is never shown; registration refuses the reserved `.invalid` domain, so nobody
+  can log in as it, and the API lets nobody retry or delete a demo book. The script stores the
+  books and queues the same jobs as an upload and a summary request, so demo books go through the
+  same pipeline, checks and cost limit as any other book; it is idempotent and retries failures
+  when run again. Rejected: an admin role in the API (a new permission model for one task) and
+  loading prepared rows from a database dump (they would not match the current pipeline).
 - **Data model in one module** (`backend/app/db/models.py`), one class per table of specification
   section 6.2. Allowed values (statuses, lengths, languages) are Python `StrEnum`s and VARCHAR
   columns with CHECK constraints, not PostgreSQL ENUM types, so adding a value does not need

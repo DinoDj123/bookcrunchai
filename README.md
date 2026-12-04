@@ -129,6 +129,7 @@ All under `/api/v1`; the full reference is the OpenAPI page at `/api/v1/docs`.
 | `GET /books` | The library: own books and demo books, newest first (`is_demo` tells them apart) |
 | `GET /books/{id}` | One book with `chapter_count`, `active_job` (the processing job to poll, or null; summary jobs are not included), `error_message` of a failed book and usage totals |
 | `GET /books/{id}/chapters` | Table of contents: `position`, `title`, `kind`, `word_count`, `has_notes` |
+| `GET /books/{id}/chapters/{position}` | One chapter for the reader: `position`, `title`, `kind`, `word_count`, `previous` and `next` (`{position, title}` or null) and its `chunks` in reading order (`id`, `position`, `text`, `page_start`); 404 `CHAPTER_NOT_FOUND` for a position the book does not have |
 | `GET /books/{id}/usage` | Tokens and estimated cost by pipeline step and in total; `cost_usd` is a decimal string |
 | `POST /books/{id}/summaries` | Body `{"length": "5min"\|"15min", "language": "en"\|"cnr"}`. 200 with the summary if it is ready (from the cache, no LLM cost); otherwise 202 with `summary` and the `job` to poll. A failed summary is queued again; 409 `BOOK_NOT_READY` before the book is processed; 503 `QUEUE_UNAVAILABLE` if Redis is down (the summary stays `queued` and the same request later starts it) |
 | `GET /books/{id}/summaries?length=&language=` | The summary in any state: `overview`, `chapters`, `key_ideas`, `word_count`, and while it is not ready its latest `job` (stage, progress, error); 404 `SUMMARY_NOT_FOUND` if never requested |

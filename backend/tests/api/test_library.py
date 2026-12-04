@@ -1,5 +1,6 @@
-"""Reading books (FR-012, FR-013, FR-015, TC-019): the library, one book, its chapters and its
-cost. A user reads their own books and the demo books; another user's book does not exist."""
+"""Reading books (FR-012, FR-013, FR-015, TC-019): the library, one book, its chapters, the text
+of one chapter (the reader) and its cost. A user reads their own books and the demo books; another
+user's book does not exist."""
 
 import uuid
 from decimal import Decimal
@@ -9,7 +10,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Book, Chapter, Job, LlmUsage, User
+from app.db.models import Book, Chapter, Chunk, Job, LlmUsage, User
 from tests.api.conftest import register
 
 pytestmark = pytest.mark.anyio
@@ -17,6 +18,7 @@ pytestmark = pytest.mark.anyio
 BOOKS = "/api/v1/books"
 # Every endpoint that reads one book; the same ownership rule must hold for all of them.
 BOOK_PATHS = ["", "/chapters", "/usage"]
+# The reader's endpoint (GET /chapters/{position}) is tested with its own chapter below.
 
 
 async def add_book(session: AsyncSession, owner_id: str | uuid.UUID, **fields: Any) -> Book:
@@ -366,3 +368,154 @@ async def test_usage_of_a_book_without_calls_is_zero(
         "steps": [],
         "total": {"input_tokens": 0, "output_tokens": 0, "cost_usd": "0.000000"},
     }
+
+
+# --- One chapter (the reader) ---
+
+
+async def add_chapter(session: AsyncSession, book: Book, position: int, **fields: Any) -> Chapter:
+    values: dict[str, Any] = {
+        "book_id": book.id,
+        "position": position,
+        "title": f"Chapter {position}",
+        "kind": "chapter",
+        "word_count": 100,
+    }
+    chapter = Chapter(**(values | fields))
+    session.add(chapter)
+    await session.flush()
+    return chapter
+
+
+def add_chunk(
+    session: AsyncSession, chapter: Chapter, position: int, text: str, page_start: int | None = None
+) -> Chunk:
+    chunk = Chunk(
+        id=uuid.uuid4(),
+        book_id=chapter.book_id,
+        chapter_id=chapter.id,
+        position=position,
+        text=text,
+        token_count=len(text) // 4 + 1,
+        page_start=page_start,
+    )
+    session.add(chunk)
+    return chunk
+
+
+async def test_chapter_text_comes_as_chunks_in_reading_order_with_its_neighbours(
+    client: AsyncClient, registered: str, session: AsyncSession
+) -> None:
+    book = await add_book(session, registered, file_format="pdf")
+    await add_chapter(session, book, 1, title="Preface", kind="front_matter")
+    chapter = await add_chapter(session, book, 2, title="The Storm", word_count=640)
+    await add_chapter(session, book, 3, title="After")
+    # Added out of order: the answer must still be in reading order.
+    second = add_chunk(session, chapter, 2, "Third paragraph.", page_start=13)
+    first = add_chunk(session, chapter, 1, "First paragraph.\n\nSecond paragraph.", page_start=12)
+    await session.flush()
+
+    response = await client.get(f"{BOOKS}/{book.id}/chapters/2")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "position": 2,
+        "title": "The Storm",
+        "kind": "chapter",
+        "word_count": 640,
+        "previous": {"position": 1, "title": "Preface"},
+        "next": {"position": 3, "title": "After"},
+        "chunks": [
+            {
+                "id": str(first.id),
+                "position": 1,
+                "text": "First paragraph.\n\nSecond paragraph.",
+                "page_start": 12,
+            },
+            {"id": str(second.id), "position": 2, "text": "Third paragraph.", "page_start": 13},
+        ],
+    }
+
+
+async def test_first_and_last_chapter_have_no_neighbour_on_one_side(
+    client: AsyncClient, registered: str, session: AsyncSession
+) -> None:
+    book = await add_book(session, registered)
+    await add_chapter(session, book, 1, title="Only one")
+    await add_chapter(session, book, 2, title="Last")
+
+    first = (await client.get(f"{BOOKS}/{book.id}/chapters/1")).json()
+    last = (await client.get(f"{BOOKS}/{book.id}/chapters/2")).json()
+
+    assert (first["previous"], first["next"]) == (None, {"position": 2, "title": "Last"})
+    assert (last["previous"], last["next"]) == ({"position": 1, "title": "Only one"}, None)
+    assert first["chunks"] == []  # chapters without stored chunks: an empty chapter, not an error
+
+
+async def test_chunks_of_other_chapters_and_books_are_not_mixed_in(
+    client: AsyncClient, registered: str, session: AsyncSession
+) -> None:
+    book = await add_book(session, registered)
+    other_book = await add_book(session, registered)
+    chapter = await add_chapter(session, book, 1)
+    neighbour = await add_chapter(session, book, 2)
+    elsewhere = await add_chapter(session, other_book, 1)
+    mine = add_chunk(session, chapter, 1, "Mine.")
+    add_chunk(session, neighbour, 1, "The next chapter.")
+    add_chunk(session, elsewhere, 1, "Another book.")
+    await session.flush()
+
+    body = (await client.get(f"{BOOKS}/{book.id}/chapters/1")).json()
+
+    assert [chunk["id"] for chunk in body["chunks"]] == [str(mine.id)]
+
+
+async def test_chapter_of_a_demo_book_can_be_read(
+    client: AsyncClient, registered: str, session: AsyncSession
+) -> None:
+    demo = await add_book(session, await add_user(session), is_demo=True)
+    chapter = await add_chapter(session, demo, 1)
+    add_chunk(session, chapter, 1, "Demo text.")
+    await session.flush()
+
+    response = await client.get(f"{BOOKS}/{demo.id}/chapters/1")
+
+    assert response.status_code == 200
+    assert response.json()["chunks"][0]["text"] == "Demo text."
+
+
+async def test_chapter_of_another_users_book_looks_like_it_does_not_exist(
+    client: AsyncClient, registered: str, session: AsyncSession
+) -> None:
+    private = await add_book(session, await add_user(session))
+    await add_chapter(session, private, 1)
+
+    response = await client.get(f"{BOOKS}/{private.id}/chapters/1")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "BOOK_NOT_FOUND"
+
+
+@pytest.mark.parametrize("position", [0, 3, -1])
+async def test_chapter_that_does_not_exist_has_its_own_code(
+    client: AsyncClient, registered: str, session: AsyncSession, position: int
+) -> None:
+    book = await add_book(session, registered)
+    await add_chapter(session, book, 1)
+    await add_chapter(session, book, 2)
+
+    response = await client.get(f"{BOOKS}/{book.id}/chapters/{position}")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "CHAPTER_NOT_FOUND"
+
+
+async def test_chapter_position_must_be_a_number(
+    client: AsyncClient, registered: str, session: AsyncSession
+) -> None:
+    book = await add_book(session, registered)
+
+    response = await client.get(f"{BOOKS}/{book.id}/chapters/first")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"

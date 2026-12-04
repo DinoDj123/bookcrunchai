@@ -926,7 +926,7 @@ One record per model call (LLM or embeddings); the basis for token and cost repo
 
 - Long operations return 202 Accepted with a job that the client polls; cached results return 200 immediately.
 
-- Standard status codes: 200, 201, 202, 204, 400, 401, 404, 409, 413, 415, 422, 429, 500, 503.
+- Standard status codes: 200, 201, 202, 204, 400, 401, 404, 409, 413, 415, 422, 429, 500, 502, 503. 502 means the language or embedding model could not answer (questions, FR-011).
 
 - One error format for all endpoints: { "error": { "code": "BOOK_NOT_FOUND", "message": "…", "details": { } } }. Codes are stable strings the frontend can rely on.
 
@@ -1136,16 +1136,27 @@ Details of the main endpoints:
 | **Success Response** | 200 OK – the body of POST’s 200 answer. Until the summary is ready, overview and word_count are null, chapters and key_ideas are empty, and job is its latest job { id, status, stage, progress, error_code, error_message } |
 | **Error Responses**  | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND, 404 SUMMARY_NOT_FOUND, 422 VALIDATION_ERROR                                                                                                                       |
 
-| **Field**            | **Value**                                                                                                                                  |
-|----------------------|--------------------------------------------------------------------------------------------------------------------------------------------|
-| **Endpoint**         | POST /api/v1/books/{id}/questions                                                                                                          |
-| **Description**      | Ask a question about the book and receive a grounded answer.                                                                               |
-| **Auth Required**    | Yes – session cookie                                                                                                                       |
-| **Path Parameters**  | id: UUID – book ID                                                                                                                         |
-| **Query Parameters** | None                                                                                                                                       |
-| **Request Body**     | { question: string (1–500 characters), language: "en" \| "cnr" }                                                                           |
-| **Success Response** | 200 OK – { id, question, answer, answerable, citations: \[ { position, chunk_id, chapter_position, chapter_title, quote, page_start } \] } |
-| **Error Responses**  | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND, 409 BOOK_NOT_READY, 422 VALIDATION_ERROR, 429 RATE_LIMITED, 502 LLM_UNAVAILABLE                   |
+| **Field** | **Value** |
+|---|---|
+| **Endpoint** | POST /api/v1/books/{id}/questions |
+| **Description** | Ask a question about the book and receive a grounded answer (FR-011; pipeline contract 1.1, section 13). The question is embedded, the 8 nearest passages of the book are retrieved and the model answers only from them. |
+| **Auth Required** | Yes – session cookie |
+| **Path Parameters** | id: UUID – book ID |
+| **Query Parameters** | None |
+| **Request Body** | { question: string (1–500 characters after trimming), language: "en" \| "cnr" } – language is the language of the answer |
+| **Success Response** | 200 OK – { id, question, answer, answerable, citations: \[ { position, chunk_id, chapter_position, chapter_title, quote, page_start } \] }. question is the trimmed text; answer contains the markers [1], [2] … of the citations, which are ordered by position; chapter_position opens the chapter reader and chunk_id the passage in it; page_start is null for EPUB. When the book does not answer the question: answerable false, no citations, and answer says so in the selected language. The question, the answer and the citations are stored (GET below). |
+| **Error Responses** | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users; demo books can be asked about), 409 BOOK_NOT_READY (the book is not processed yet, or a passage of it has no embedding yet: such a passage could not be found, and the answer could wrongly be that the book does not answer the question), 422 VALIDATION_ERROR, 429 RATE_LIMITED (30 questions per hour per user, QUESTION_RATE_LIMIT; every accepted question counts, also one that fails afterwards, as it may already have cost something), 502 LLM_UNAVAILABLE (the embedding or language model cannot be reached now, or gave invalid answers twice; the user may ask again), 502 LLM_REQUEST_FAILED (the model refuses the request, for example a wrong key or model name; asking again will not help), 500 INTERNAL_ERROR (an answer that breaks the pipeline contract). Nothing is stored when the question fails; the cost of the calls already made stays in llm_usage (step qa). |
+
+| **Field** | **Value** |
+|---|---|
+| **Endpoint** | GET /api/v1/books/{id}/questions |
+| **Description** | Question history of the book: the questions the current user asked about it, with their answers and citations (use case “Ask a question about a book”, postcondition). |
+| **Auth Required** | Yes – session cookie |
+| **Path Parameters** | id: UUID – book ID |
+| **Query Parameters** | None |
+| **Request Body** | N/A |
+| **Success Response** | 200 OK – { questions: \[ { id, question, answer, answerable, language, created_at, citations: \[ { position, chunk_id, chapter_position, chapter_title, quote, page_start } \] } \] }. Every item is the body of POST’s answer plus language (of the answer) and created_at. The latest 100 questions, oldest first, as a conversation is read. Only the user’s own questions, also on a demo book, which many users read. An empty list before the first question, in any status of the book. |
+| **Error Responses** | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users), 422 VALIDATION_ERROR (id is not a UUID) |
 
 | **Field**            | **Value**                                                                                                   |
 |----------------------|-------------------------------------------------------------------------------------------------------------|

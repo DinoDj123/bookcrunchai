@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { AskTab } from "@/components/ask/AskTab";
 import { ContentsTab } from "@/components/book/ContentsTab";
 import { CostTab } from "@/components/book/CostTab";
 import { ProcessingStatus } from "@/components/book/ProcessingStatus";
@@ -24,6 +25,15 @@ import {
   retryBook,
 } from "@/lib/books";
 import { currentChapterAnchor } from "@/lib/chapter-anchor";
+import { currentQuestionAnchor } from "@/lib/question-anchor";
+
+/** The tab the page address asks for: a chapter anchor (#chapter-3) opens the Contents tab, an
+ *  answer's anchor (#question-<id>, from the chapter reader) the Ask tab; null for any other. */
+function tabInAddress(): string | null {
+  if (currentChapterAnchor()) return "contents";
+  if (currentQuestionAnchor()) return "ask";
+  return null;
+}
 
 export function BookSkeleton() {
   return (
@@ -44,11 +54,11 @@ export function BookView() {
   const [job, setJob] = useState<ActiveJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
-  // An address with a chapter anchor (#chapter-3) opens on the Contents tab. On the server
-  // there is no address to read; that is harmless, because the tabs are rendered only after the
-  // book has been loaded in the browser.
+  // An address with an anchor opens on its tab (tabInAddress). On the server there is no address
+  // to read; that is harmless, because the tabs are rendered only after the book has been loaded
+  // in the browser.
   const [tab, setTab] = useState(() =>
-    typeof window !== "undefined" && currentChapterAnchor() ? "contents" : "summary",
+    typeof window === "undefined" ? "summary" : (tabInAddress() ?? "summary"),
   );
 
   useEffect(() => {
@@ -106,13 +116,14 @@ export function BookView() {
     };
   }, [id, inProgress, jobId]);
 
-  // A link to a chapter clicked anywhere on the page switches to the Contents tab.
+  // A link to a chapter or an answer clicked anywhere on the page switches to its tab.
   useEffect(() => {
-    const openContents = () => {
-      if (currentChapterAnchor()) setTab("contents");
+    const openTab = () => {
+      const inAddress = tabInAddress();
+      if (inAddress) setTab(inAddress);
     };
-    window.addEventListener("hashchange", openContents);
-    return () => window.removeEventListener("hashchange", openContents);
+    window.addEventListener("hashchange", openTab);
+    return () => window.removeEventListener("hashchange", openTab);
   }, []);
 
   async function retry() {
@@ -182,8 +193,7 @@ export function BookView() {
           <TabsTrigger value="cost" className="px-3">
             Cost
           </TabsTrigger>
-          {/* Questions arrive in week 3 (FR-011); until then the tab is shown but cannot be opened. */}
-          <TabsTrigger value="ask" disabled title="Available soon" className="px-3">
+          <TabsTrigger value="ask" className="px-3">
             Ask
           </TabsTrigger>
         </TabsList>
@@ -195,6 +205,11 @@ export function BookView() {
         </TabsContent>
         <TabsContent value="cost">
           <CostTab bookId={book.id} />
+        </TabsContent>
+        {/* Kept mounted while another tab is open, so an answer that is being written is not
+            lost when the user looks at the summary in the meantime. */}
+        <TabsContent value="ask" forceMount className="data-[state=inactive]:hidden">
+          <AskTab bookId={book.id} bookStatus={book.status} />
         </TabsContent>
       </Tabs>
     </div>

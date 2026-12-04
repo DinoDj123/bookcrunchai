@@ -60,7 +60,7 @@ from pydantic import BaseModel, ValidationError
 from app.db.models import UsageStep
 from app.parsing import ChapterKind, count_words
 
-from .contract import estimate_tokens, needs_notes
+from .contract import DEFAULT_CONTEXT_TOKENS, estimate_tokens, needs_notes
 from .notes import _gather_or_cancel
 from .prompts import load_prompt
 
@@ -86,9 +86,9 @@ MAX_TOKENS_MARGIN = 200
 # whole 5-minute summary. Small models cut off or break longer JSON answers.
 MAX_OUTPUT_WORDS_PER_CALL = 1100
 
-# Context of the model in tokens; the input of a request is limited so that the input, the longest
-# allowed answer and a margin for the error of estimate_tokens() fit it.
-DEFAULT_CONTEXT_TOKENS = 8192
+# The input of a request is limited so that the input, the longest allowed answer and a margin for
+# the error of estimate_tokens() fit the model's context (DEFAULT_CONTEXT_TOKENS, from the
+# contract, by default).
 CONTEXT_MARGIN_TOKENS = 300
 
 # Room kept in every request for the list of problems that the second try appends. The list is

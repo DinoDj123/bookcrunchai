@@ -227,7 +227,7 @@ function SummaryFor(choice: Choice) {
       );
 
     case "ready":
-      return <SummaryView summary={view.summary} />;
+      return <SummaryView bookId={bookId} summary={view.summary} />;
   }
 }
 

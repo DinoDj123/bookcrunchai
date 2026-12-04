@@ -12,6 +12,9 @@ One client object belongs to one book and one job. For every call it:
 3. writes one llm_usage row in its own short transaction (FR-013), so the cost stays recorded even
    if the job fails later.
 
+These three steps are the same for the embedding model, so they live in OpenAICompatibleClient,
+which the embedder (app.llm.embedder) shares.
+
 The SDK can retry by itself, but its retries are switched off (see factory.py) and done here, so
 the number of attempts and the waiting are visible in one place and testable without a network.
 """
@@ -49,7 +52,10 @@ MAX_PROVIDER_DETAILS = 300
 logger = logging.getLogger(__name__)
 
 
-class OpenAICompatibleLLMClient:
+class OpenAICompatibleClient:
+    """The cost limit, the retries and the usage record of one call to an OpenAI-compatible server.
+    What the request is and how its answer is read is left to the subclass."""
+
     def __init__(
         self,
         *,
@@ -72,11 +78,9 @@ class OpenAICompatibleLLMClient:
         self._semaphore = semaphore
         self._sleep = sleep  # replaced in tests, so they do not really wait
 
-    async def complete(
-        self, *, step: UsageStep, model: str, system: str, user: str, max_tokens: int
-    ) -> LLMResult:
-        # Checked before the call: a model without a price could not be accounted for. A model
-        # that costs nothing (Ollama, a free tier) is listed with price 0.
+    def _price(self, model: str) -> ModelPrice:
+        """Asked for before the call: a model without a price could not be accounted for. A model
+        that costs nothing (Ollama, a free tier) is listed with price 0."""
         price = self._prices.get(model)
         if price is None:
             raise LLMError(
@@ -84,46 +88,19 @@ class OpenAICompatibleLLMClient:
                 f"Model {model!r} has no price in config/prices.json",
                 retryable=False,
             )
+        return price
 
-        async with self._semaphore:
-            # Inside the semaphore, so the check sees the cost of calls that finished while this
-            # one waited. Calls already in flight are not counted yet: a book can pass the limit
-            # by at most LLM_MAX_CONCURRENCY calls.
-            await self._check_cost_limit()
-            response = await self._call_with_retries(model, system, user, max_tokens)
-
-        # Some servers leave out the usage; the call is then recorded with zero tokens.
-        usage = response.usage
-        input_tokens = usage.prompt_tokens if usage else 0
-        output_tokens = usage.completion_tokens if usage else 0
-        if usage is None:
-            logger.warning("The LLM server returned no token usage for model %s", model)
-        cost = cost_usd(price, input_tokens, output_tokens)
-        await self._record_usage(step, model, input_tokens, output_tokens, cost)
-
-        # Recorded first: a refused request may still have been billed.
-        choice = response.choices[0] if response.choices else None
-        if choice is None or choice.finish_reason == "content_filter" or choice.message.refusal:
-            raise LLMError(
-                LLMErrorCode.LLM_REQUEST_FAILED,
-                "The model refused the request or returned no answer",
-                retryable=False,
-            )
-        text = THINKING.sub("", choice.message.content or "", count=1)
-        return LLMResult(
-            text=text,
-            model=model,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            cost_usd=cost,
-            stop_reason=choice.finish_reason,
-        )
-
-    async def _check_cost_limit(self) -> None:
+    async def _check_cost_limit(self, step: UsageStep) -> None:
+        """The limit is on what processing the book cost (FR-017). Questions (step qa) are outside
+        it in both directions (pipeline contract 13.7): a question is not refused because the book
+        was expensive to process, and the cost of questions does not block a later summary. They
+        are limited per user by the rate limit of the questions endpoint instead."""
+        if step == UsageStep.QA:
+            return
         async with self._session_factory() as session:
             spent = await session.scalar(
                 select(func.coalesce(func.sum(LlmUsage.cost_usd), 0)).where(
-                    LlmUsage.book_id == self._book_id
+                    LlmUsage.book_id == self._book_id, LlmUsage.step != UsageStep.QA.value
                 )
             )
         if spent >= self._cost_limit_usd:
@@ -134,23 +111,16 @@ class OpenAICompatibleLLMClient:
             )
 
     async def _call_with_retries(
-        self, model: str, system: str, user: str, max_tokens: int
-    ) -> Any:  # openai.types.chat.ChatCompletion
+        self, send: Callable[[], Awaitable[Any]], broken_off: Callable[[Any], bool]
+    ) -> Any:
+        """send() makes one request. broken_off() recognises an answer that came with status 200
+        but cannot be used; it is asked for again, like a server error."""
         for attempt in range(1, MAX_ATTEMPTS + 1):
             retry_after: float | None = None
             failure: Exception
             try:
-                response = await self._sdk.chat.completions.create(
-                    model=model,
-                    # max_tokens, not max_completion_tokens: it is the one every
-                    # OpenAI-compatible server understands.
-                    max_tokens=max_tokens,
-                    messages=[
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                )
-                if not _broken_off(response):
+                response = await send()
+                if not broken_off(response):
                     return response
                 failure = RuntimeError("the provider broke the answer off before its end")
             except openai.RateLimitError as error:  # 429
@@ -205,6 +175,59 @@ class OpenAICompatibleLLMClient:
                 )
             )
             await session.commit()
+
+
+class OpenAICompatibleLLMClient(OpenAICompatibleClient):
+    async def complete(
+        self, *, step: UsageStep, model: str, system: str, user: str, max_tokens: int
+    ) -> LLMResult:
+        price = self._price(model)
+
+        async def send() -> Any:  # openai.types.chat.ChatCompletion
+            return await self._sdk.chat.completions.create(
+                model=model,
+                # max_tokens, not max_completion_tokens: it is the one every
+                # OpenAI-compatible server understands.
+                max_tokens=max_tokens,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            )
+
+        async with self._semaphore:
+            # Inside the semaphore, so the check sees the cost of calls that finished while this
+            # one waited. Calls already in flight are not counted yet: a book can pass the limit
+            # by at most LLM_MAX_CONCURRENCY calls.
+            await self._check_cost_limit(step)
+            response = await self._call_with_retries(send, _broken_off)
+
+        # Some servers leave out the usage; the call is then recorded with zero tokens.
+        usage = response.usage
+        input_tokens = usage.prompt_tokens if usage else 0
+        output_tokens = usage.completion_tokens if usage else 0
+        if usage is None:
+            logger.warning("The LLM server returned no token usage for model %s", model)
+        cost = cost_usd(price, input_tokens, output_tokens)
+        await self._record_usage(step, model, input_tokens, output_tokens, cost)
+
+        # Recorded first: a refused request may still have been billed.
+        choice = response.choices[0] if response.choices else None
+        if choice is None or choice.finish_reason == "content_filter" or choice.message.refusal:
+            raise LLMError(
+                LLMErrorCode.LLM_REQUEST_FAILED,
+                "The model refused the request or returned no answer",
+                retryable=False,
+            )
+        text = THINKING.sub("", choice.message.content or "", count=1)
+        return LLMResult(
+            text=text,
+            model=model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_usd=cost,
+            stop_reason=choice.finish_reason,
+        )
 
 
 def _broken_off(response: Any) -> bool:

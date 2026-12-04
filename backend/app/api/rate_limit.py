@@ -1,4 +1,4 @@
-"""Rate limits (specification 4.2: login, upload and question endpoints, and starting summaries).
+"""Rate limits (specification 4.2: login, registration, upload, starting summaries and questions).
 
 A fixed window counted in Redis: the first request creates a counter that expires when the window
 ends, every counted request adds one, and a request over the limit gets 429 RATE_LIMITED. Redis is
@@ -7,7 +7,8 @@ shared by all API processes, so the limit holds with several of them.
 Login and registration count every attempt. Upload counts only the work that was really started
 (a stored book or a retry): the limit is checked before the request body is read, and the counter
 is raised after the book is queued. A rejected file or a repeated upload of the same file costs
-the user nothing.
+the user nothing. A question is counted when it is accepted (the book is readable and ready),
+before the model is called.
 """
 
 import logging
@@ -27,6 +28,7 @@ LOGIN_WINDOW_SECONDS = 60
 REGISTER_WINDOW_SECONDS = 60
 UPLOAD_WINDOW_SECONDS = 60 * 60
 SUMMARY_WINDOW_SECONDS = 60 * 60
+QUESTION_WINDOW_SECONDS = 60 * 60
 
 
 class RequestCounter:
@@ -158,3 +160,16 @@ async def limit_summaries(counter: RequestCounter, settings: Settings, user_id: 
 async def count_summary(counter: RequestCounter, user_id: uuid.UUID) -> None:
     """Count one started summary job for the user."""
     await _count(counter, "summary", str(user_id), SUMMARY_WINDOW_SECONDS, add=True)
+
+
+async def limit_questions(counter: RequestCounter, settings: Settings, user_id: uuid.UUID) -> None:
+    """Per user, and counted at once: every accepted question is paid model work (the embedding
+    of the question and the answer), and questions are outside the cost limit per book (pipeline
+    contract 13.7), so this limit is what keeps their cost down. Counting and checking in one step
+    means requests sent at the same moment cannot pass the limit together. A question that fails
+    afterwards (502) still counts: it may have cost something already."""
+    count, seconds_left = await _count(
+        counter, "question", str(user_id), QUESTION_WINDOW_SECONDS, add=True
+    )
+    if count > settings.question_rate_limit:
+        raise rate_limited(seconds_left)

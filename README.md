@@ -129,15 +129,19 @@ All under `/api/v1`; the full reference is the OpenAPI page at `/api/v1/docs`.
 | `GET /books` | The library: own books and demo books, newest first (`is_demo` tells them apart) |
 | `GET /books/{id}` | One book with `chapter_count`, `active_job` (the processing job to poll, or null; summary jobs are not included), `error_message` of a failed book and usage totals |
 | `GET /books/{id}/chapters` | Table of contents: `position`, `title`, `kind`, `word_count`, `has_notes` |
+| `GET /books/{id}/chapters/{position}` | One chapter for the reader: `position`, `title`, `kind`, `word_count`, `previous` and `next` (`{position, title}` or null) and its `chunks` in reading order (`id`, `position`, `text`, `page_start`); 404 `CHAPTER_NOT_FOUND` for a position the book does not have |
 | `GET /books/{id}/usage` | Tokens and estimated cost by pipeline step and in total; `cost_usd` is a decimal string |
 | `POST /books/{id}/summaries` | Body `{"length": "5min"\|"15min", "language": "en"\|"cnr"}`. 200 with the summary if it is ready (from the cache, no LLM cost); otherwise 202 with `summary` and the `job` to poll. A failed summary is queued again; 409 `BOOK_NOT_READY` before the book is processed; 503 `QUEUE_UNAVAILABLE` if Redis is down (the summary stays `queued` and the same request later starts it) |
 | `GET /books/{id}/summaries?length=&language=` | The summary in any state: `overview`, `chapters`, `key_ideas`, `word_count`, and while it is not ready its latest `job` (stage, progress, error); 404 `SUMMARY_NOT_FOUND` if never requested |
+| `POST /books/{id}/questions` | Body `{"question": "...", "language": "en"\|"cnr"}` (1–500 characters after trimming; `language` is the language of the answer). 200 with `id`, `question`, `answer` (with markers `[1]`, `[2]` …), `answerable` and `citations` (`position`, `chunk_id`, `chapter_position`, `chapter_title`, `quote`, `page_start`). A book that does not answer the question gives `answerable: false` and no citations. 409 `BOOK_NOT_READY` before the book is processed or while a passage has no embedding; 502 `LLM_UNAVAILABLE` when the model cannot be reached (ask again), 502 `LLM_REQUEST_FAILED` when it refuses the request. Nothing is stored when the question fails |
+| `GET /books/{id}/questions` | The user's own questions about the book (also on a demo book): `questions`, the latest 100, oldest first; each is the body of the POST answer plus `language` and `created_at` |
 | `GET /jobs/{id}` | Status, stage and progress of a job; poll it while the job runs |
 
 Rate limits (429 `RATE_LIMITED`, with `details.retry_after_seconds` and a `Retry-After` header):
 10 login attempts and 5 registrations per minute per client address (`LOGIN_RATE_LIMIT`,
 `REGISTER_RATE_LIMIT`), 20 processed books per hour per user (`UPLOAD_RATE_LIMIT`) and 20 started
-summary jobs per hour per user (`SUMMARY_RATE_LIMIT`; a ready summary is never refused). The client
+summary jobs per hour per user (`SUMMARY_RATE_LIMIT`; a ready summary is never refused) and 30
+questions per hour per user (`QUESTION_RATE_LIMIT`; every accepted question counts). The client
 address is the one Caddy saw; an `X-Forwarded-For` header sent by the client is not trusted.
 Another user's book answers 404 `BOOK_NOT_FOUND` on every book endpoint; demo books can be read
 by everyone and changed by no one. A processed book is an upload that was stored or a retry; a
@@ -320,6 +324,49 @@ the plan the demo runs on. Not deployed yet.
   already uploaded does not use it up. Retry shares the limit; otherwise one file that always
   fails could be processed without end. Rejected alternative: counting every request, which is
   one step instead of two but blocks a user who stored nothing.
+- **Questions** (`backend/app/api/questions.py`, pipeline contract 1.1, section 13): the API
+  checks the book, the question and the rate limit, embeds the question (step `qa`), retrieves
+  the 8 nearest passages and lets the model answer from them. Embedding, retrieval and answer are
+  Track A's code, reached only through the getters of `app.pipeline`; `BOOKCRUNCH_EMBEDDINGS=fake`
+  and `BOOKCRUNCH_QA=fake` work without any model. No transaction is open while a model works:
+  retrieval runs in the session's own transaction (it needs `SET LOCAL hnsw.iterative_scan`),
+  which is ended right after it, and the question and its citations are stored afterwards in one
+  new transaction, only if `validate_answer()` accepts the answer. A ready book with a passage
+  that has no embedding is refused with 409, because retrieval would not see that passage and the
+  answer could wrongly be "the book does not answer this".
+- **Questions are limited by a rate limit, not by the cost limit per book.** A question must not
+  fail because processing the book was expensive (and the cost of questions must not block a
+  later summary), so step `qa` is outside `BOOK_COST_LIMIT_USD`; every call is still recorded in
+  `llm_usage`. 30 questions per user per hour cost at most about 0.12 USD with
+  `google/gemma-4-31b-it`. The limit is counted when a question is accepted, in one step with the
+  check, so questions sent at the same moment cannot pass it together; a question that fails
+  afterwards still counts, as it may have cost something already.
+- **The chapter reader is its own page**, `/books/<id>/chapters/<position>`, not part of the
+  Contents tab. Specification 5.3 lists it as a page next to the book page, and the wireframe
+  (8.1) shows a single column of text, which a list of chapters with tabs above it is not. Its
+  own address can be shared and reloaded, and the browser's Back works. Key ideas (FR-009) and
+  the entries of the Contents tab link to it. A citation link adds
+  `?chunk=…&cite=…&quote=…&question=…`: the reader highlights that passage with the citation's
+  number, marks the quote in it and scrolls to it. Rejected: the reader inside the Contents tab
+  (the book's header and tabs would sit above every chapter, and a citation in the Ask tab would
+  have to switch tabs and lose its place) and reading the quote from `GET /questions` by
+  question ID (one more request for every citation, for text the link already has).
+- **The quote is found with whitespace collapsed** (`frontend/src/lib/quote.ts`), exactly as
+  `validate_answer()` checked it (pipeline contract 11, rule 5), and mapped back to the original
+  text, so a quote that runs across the blank line between two paragraphs is marked in both. If
+  it is still not found, the whole passage stays highlighted.
+- **Back from the reader returns to the answer.** A citation link writes `#question-<id>` into the
+  book page's address (`history.replaceState`) before the reader opens, and the reader's
+  "Back to the answer" goes there; the book page opens the Ask tab at that answer. Next.js keeps
+  the book page's state while the reader is open, so the Ask tab also remembers which answer was
+  opened. The older `#chapter-<n>` anchor now only brings a reloaded book page to the chapter in
+  the Contents tab.
+- **Errors of a question: a toast only where asking again can help.** Section 8.3 asks for toasts
+  with a retry action; the Ask tab uses one, with Try again, for `LLM_UNAVAILABLE`, a lost
+  connection and a 500. The other errors (409 `BOOK_NOT_READY`, 429, `LLM_REQUEST_FAILED`, 422)
+  stay on screen next to the question box instead, because they do not pass by themselves and a
+  toast would disappear while the user reads "try again in 30 minutes". Either way the question
+  stays in the box, as nothing was stored.
 - **Retry queues the failed job again under the same ID** instead of creating a new job. The
   same file uploaded again only returns the failed book (de-duplication), so
   `POST /books/{id}/retry` is the only way to process it again. If the job cannot be queued
@@ -343,3 +390,5 @@ Written as features land.
   at the moment": a call is tried 3 times within 6 seconds and a job 3 times within about 15
   seconds, while a provider's limit or overload often lasts longer. Notes that are already written
   are kept, so pressing Retry continues with the remaining chapters (issue #33).
+- The question history returns the latest 100 questions of a book, without paging. An answer is
+  not streamed: the user waits for the whole answer (specification 4.1: under 15 seconds).

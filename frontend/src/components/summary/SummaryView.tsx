@@ -1,6 +1,7 @@
 "use client";
 
-import { chapterAnchor, reopenChapterAnchor } from "@/lib/chapter-anchor";
+import Link from "next/link";
+
 import { type Summary, WORDS_PER_MINUTE } from "@/lib/summaries";
 
 /** Text from the model as paragraphs: a blank line starts a new one. */
@@ -27,7 +28,7 @@ function Paragraphs({ text }: { text: string }) {
  * The interface is in English (specification 4.4), so only the generated text is marked with the
  * language of the summary: screen readers then read Montenegrin text with the right voice.
  */
-export function SummaryView({ summary }: { summary: Summary }) {
+export function SummaryView({ bookId, summary }: { bookId: string; summary: Summary }) {
   const lang = summary.language === "cnr" ? "cnr-Latn" : "en";
   const titles = new Map(
     summary.chapters.map((chapter) => [chapter.chapter_position, chapter.title]),
@@ -60,15 +61,13 @@ export function SummaryView({ summary }: { summary: Summary }) {
             {summary.key_ideas.map((idea, index) => (
               <li key={index} className="flex flex-col gap-1 text-sm leading-relaxed">
                 <span lang={lang}>{idea.text}</span>
-                {/* A plain link, not next/link: the book page opens the Contents tab on the
-                    browser's hashchange event (see lib/chapter-anchor.ts). */}
-                <a
-                  href={`#${chapterAnchor(idea.chapter_position)}`}
-                  onClick={() => reopenChapterAnchor(idea.chapter_position)}
+                {/* Selecting a key idea opens its chapter in the reader (FR-009). */}
+                <Link
+                  href={`/books/${bookId}/chapters/${idea.chapter_position}`}
                   className="text-primary w-fit underline underline-offset-4"
                 >
                   {titles.get(idea.chapter_position) ?? "Source chapter"}
-                </a>
+                </Link>
               </li>
             ))}
           </ol>

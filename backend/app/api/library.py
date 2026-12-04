@@ -1,6 +1,6 @@
-"""Reading books: the library, one book, its table of contents and its cost (FR-012, FR-013,
-FR-015). Every endpoint for one book gets it through get_readable_book, so a user reads only
-their own books and the demo books. Uploading and retrying are in app.api.books.
+"""Reading books: the library, one book, its table of contents, the text of one chapter and its
+cost (FR-012, FR-013, FR-015). Every endpoint for one book gets it through get_readable_book, so a
+user reads only their own books and the demo books. Uploading and retrying are in app.api.books.
 """
 
 import uuid
@@ -13,7 +13,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, ReadableBook, SessionDep
-from app.db.models import Book, BookStatus, Chapter, Job, JobStatus, JobType, LlmUsage
+from app.core.errors import AppError
+from app.db.models import Book, BookStatus, Chapter, Chunk, Job, JobStatus, JobType, LlmUsage
 
 router = APIRouter(prefix="/books", tags=["books"])
 
@@ -87,6 +88,33 @@ class ChapterOut(BaseModel):
 
 class ChapterList(BaseModel):
     chapters: list[ChapterOut]
+
+
+class ChapterLink(BaseModel):
+    position: int
+    title: str
+
+
+class ChunkOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID  # what a citation points to (chunk_id)
+    position: int
+    # Whole paragraphs joined with a blank line (pipeline contract, section 2), so the reader can
+    # show them as paragraphs.
+    text: str
+    page_start: int | None  # PDF only
+
+
+class ChapterText(BaseModel):
+    position: int
+    title: str
+    kind: str
+    word_count: int
+    # The chapters before and after, for the reader's navigation; None at either end of the book.
+    previous: ChapterLink | None
+    next: ChapterLink | None
+    chunks: list[ChunkOut]
 
 
 class StepUsage(Usage):
@@ -194,6 +222,45 @@ async def list_chapters(book: ReadableBook, session: SessionDep) -> ChapterList:
         .order_by(Chapter.position)
     )
     return ChapterList(chapters=[ChapterOut.model_validate(row) for row in rows])
+
+
+async def neighbour(
+    session: AsyncSession, book_id: uuid.UUID, position: int, *, after: bool
+) -> ChapterLink | None:
+    """The nearest chapter before or after `position`. Positions are 1..n, but asking for the
+    nearest one does not depend on that."""
+    query = select(Chapter.position, Chapter.title).where(Chapter.book_id == book_id).limit(1)
+    if after:
+        query = query.where(Chapter.position > position).order_by(Chapter.position)
+    else:
+        query = query.where(Chapter.position < position).order_by(Chapter.position.desc())
+    row = (await session.execute(query)).first()
+    return ChapterLink(position=row.position, title=row.title) if row else None
+
+
+@router.get("/{book_id}/chapters/{position}")
+async def get_chapter(book: ReadableBook, position: int, session: SessionDep) -> ChapterText:
+    """The text of one chapter as its chunks, in reading order: the chapter reader, and the
+    target of a citation (chunk_id) and of a key idea (chapter_position). Chapters and their
+    chunks are stored in one transaction (pipeline contract, section 4), so a chapter that
+    exists has its text."""
+    chapter = await session.scalar(
+        select(Chapter).where(Chapter.book_id == book.id, Chapter.position == position)
+    )
+    if chapter is None:
+        raise AppError(404, "CHAPTER_NOT_FOUND", "This chapter does not exist in the book.")
+    chunks = await session.scalars(
+        select(Chunk).where(Chunk.chapter_id == chapter.id).order_by(Chunk.position)
+    )
+    return ChapterText(
+        position=chapter.position,
+        title=chapter.title,
+        kind=chapter.kind,
+        word_count=chapter.word_count,
+        previous=await neighbour(session, book.id, position, after=False),
+        next=await neighbour(session, book.id, position, after=True),
+        chunks=[ChunkOut.model_validate(chunk) for chunk in chunks],
+    )
 
 
 @router.get("/{book_id}/usage")

@@ -14,6 +14,8 @@ type Props = {
   language: AnswerLanguage;
   /** The answer the address points to (#question-<id>), shown a little apart from the rest. */
   current?: boolean;
+  /** Called when one of the answer's citations is opened. */
+  onOpenCitation?: () => void;
 };
 
 /**
@@ -24,12 +26,15 @@ type Props = {
  * An answer without citations (answerable false) is set apart: it says that the book does not
  * seem to answer the question, which is not an answer from the book.
  */
-export function AnswerView({ bookId, answer, language, current = false }: Props) {
+export function AnswerView({ bookId, answer, language, current = false, onOpenCitation }: Props) {
   const lang = language === "cnr" ? "cnr-Latn" : "en";
   const citations = new Map(answer.citations.map((citation) => [citation.position, citation]));
   // Before the reader opens, the address of this page gets the answer's anchor, so Back (in the
   // browser or in the reader) returns to this answer.
-  const remember = () => rememberQuestion(answer.id);
+  const remember = () => {
+    rememberQuestion(answer.id);
+    onOpenCitation?.();
+  };
 
   return (
     <article
@@ -40,7 +45,7 @@ export function AnswerView({ bookId, answer, language, current = false }: Props)
         current ? "ring-primary/40 bg-surface ring-2" : "bg-surface",
       )}
     >
-      <p className="font-medium break-words whitespace-pre-line">{answer.question}</p>
+      <p className="text-base font-medium break-words whitespace-pre-line">{answer.question}</p>
 
       {answer.answerable ? (
         <>

@@ -157,11 +157,14 @@ export function ChapterReader() {
     target?.scrollIntoView({ block: "center" });
   }, [citedChunkId, quoteFound]);
 
-  // Back to where the reader was opened from: the answer in the Ask tab, or the chapter in the
-  // Contents tab. Plain links: the book page reads the anchor when it opens.
+  // Back to the book page. Next.js keeps that page as the user left it (React Activity), so it
+  // returns to the tab the reader was opened from: the Ask tab at the answer (AskTab focuses it
+  // when the citation is opened), the summary of a key idea, or the Contents tab. Opened fresh
+  // (a shared link, a reload), the page reads the anchor instead: the answer, or the chapter in
+  // the Contents tab.
   const back = cited?.questionId
     ? { href: `/books/${bookId}#${questionAnchor(cited.questionId)}`, label: "Back to the answer" }
-    : { href: `/books/${bookId}#${chapterAnchor(Number(position))}`, label: "Contents" };
+    : { href: `/books/${bookId}#${chapterAnchor(Number(position))}`, label: "Back to the book" };
 
   if (!validPosition || error) {
     return (
@@ -188,7 +191,9 @@ export function ChapterReader() {
 
       <header className="flex flex-col gap-1">
         <p className="text-muted-foreground text-sm">
-          {KIND_LABEL[chapter.kind] ?? "Chapter"} {chapter.position}
+          {/* No number: positions count front matter too, so "Chapter 3" could be the first
+              chapter of the book. */}
+          {KIND_LABEL[chapter.kind] ?? "Chapter"}
         </p>
         <h1 className="text-2xl font-semibold break-words">{chapter.title}</h1>
       </header>

@@ -204,6 +204,10 @@ export function AskTab({ bookId, bookStatus }: Props) {
                 answer={asked}
                 language={asked.language}
                 current={focused === questionAnchor(asked.id)}
+                // Next.js keeps this page's state while the reader is open (React Activity) and
+                // shows it again on Back, running the effects again: the scroll below then brings
+                // this answer into view.
+                onOpenCitation={() => setFocused(questionAnchor(asked.id))}
               />
             ))}
           </section>
@@ -216,7 +220,9 @@ export function AskTab({ bookId, bookStatus }: Props) {
           aria-busy="true"
           className="bg-surface flex flex-col gap-3 rounded-lg p-4"
         >
-          <p className="font-medium break-words whitespace-pre-line">{pending.question}</p>
+          <p className="text-base font-medium break-words whitespace-pre-line">
+            {pending.question}
+          </p>
           <p className="text-sm" aria-live="polite">
             Finding the passages and writing the answer…
           </p>

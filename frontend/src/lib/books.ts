@@ -59,6 +59,30 @@ export type Chapter = {
   has_notes: boolean;
 };
 
+/** A passage of a chapter: whole paragraphs joined with a blank line ("\n\n"). Citations point
+ *  to it by its id (chunk_id). */
+export type Chunk = {
+  id: string;
+  position: number;
+  text: string;
+  /** The PDF page the passage starts on; null for EPUB. */
+  page_start: number | null;
+};
+
+export type ChapterLink = { position: number; title: string };
+
+/** One chapter for the reader (GET /books/{id}/chapters/{position}). */
+export type ChapterText = {
+  position: number;
+  title: string;
+  kind: string;
+  word_count: number;
+  /** The neighbouring chapters; null at either end of the book. */
+  previous: ChapterLink | null;
+  next: ChapterLink | null;
+  chunks: Chunk[];
+};
+
 export type StepUsage = Usage & { step: string };
 export type UsageReport = { steps: StepUsage[]; total: Usage };
 
@@ -108,6 +132,11 @@ export function getBook(id: string): Promise<Book> {
 
 export function listChapters(bookId: string): Promise<{ chapters: Chapter[] }> {
   return apiFetch(`/books/${bookId}/chapters`);
+}
+
+/** 404 CHAPTER_NOT_FOUND for a position the book does not have. */
+export function getChapter(bookId: string, position: number): Promise<ChapterText> {
+  return apiFetch(`/books/${bookId}/chapters/${position}`);
 }
 
 export function getUsage(bookId: string): Promise<UsageReport> {

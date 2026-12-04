@@ -154,12 +154,14 @@ service (`railway ssh`):
 
 ```bash
 python scripts/llm_smoke.py embedding      # 1024 dimensions, the fixed provider
-python scripts/embed_existing_books.py     # queues every ready book that has no embeddings
+python scripts/embed_existing_books.py     # embeds every ready book that has no embeddings
 ```
 
-The worker then only embeds those books: nothing is parsed again and no notes are written again
-(about 0.002 USD for the largest test book). A book whose embedding fails becomes `failed` and
-can be retried from its page; its notes and summaries are kept.
+The script embeds those books itself and prints each one (about 0.002 USD for the largest test
+book); nothing is parsed again and no notes are written again. No book changes its status: a book
+whose embedding fails stays `ready` with its summaries, is listed at the end with the reason, and
+the script ends with exit code 1. Questions about it are refused until it has every vector; run
+the script again to continue.
 
 ## If something goes wrong
 

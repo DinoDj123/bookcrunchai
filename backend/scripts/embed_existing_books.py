@@ -1,38 +1,38 @@
-"""Give the books that were processed before the embedding stage existed their embeddings.
+"""Give the ready books whose chunks have no embeddings their embeddings.
 
     docker compose exec worker python scripts/embed_existing_books.py
 
-Every ready book that has a chunk without an embedding is handed to the worker again
-(app.worker.backfill). The worker only embeds: nothing is parsed again and no chapter notes are
-written again. Follow it in the worker's log or on the book's page.
+For books processed before the embedding stage existed, and after a change of EMBEDDING_MODEL
+with the old vectors removed first (UPDATE chunks SET embedding = NULL), because vectors of
+different models cannot be compared.
 
-Check the embedding model first (python scripts/llm_smoke.py embedding): a book whose embedding
-fails becomes "failed" until it is retried. Run it again after a change of EMBEDDING_MODEL, with
-the old vectors removed first (UPDATE chunks SET embedding = NULL), because vectors of different
-models cannot be compared. Running it twice does no harm: embedded books are skipped.
+The script embeds the chunks itself (app.worker.backfill); the worker is not involved and no book
+changes its status. A book whose embedding fails stays ready, with its summaries; questions about
+it are refused until it has every vector. Run the script again to continue: embedded chunks are
+skipped. Check the embedding model first: python scripts/llm_smoke.py embedding.
 """
 
 import asyncio
 import sys
 
 from app.db.session import SessionLocal
-from app.worker.backfill import queue_books_without_embeddings
-from app.worker.queue import create_redis_pool
+from app.worker.backfill import embed_ready_books
 
 
 async def main() -> int:
-    queue = await create_redis_pool()
-    try:
-        async with SessionLocal() as session:
-            books = await queue_books_without_embeddings(session, queue)
-    finally:
-        await queue.aclose()
-    if not books:
-        print("No ready book is without embeddings (or the queue took none; see the log).")
+    result = await embed_ready_books(SessionLocal)
+    if not result.embedded and not result.failed:
+        print("No ready book is without embeddings.")
         return 0
-    print(f"Queued {len(books)} book(s) for embedding:")
-    for book in books:
-        print(f"  {book.id}  {book.title}")
+    if result.embedded:
+        print(f"Embedded {len(result.embedded)} book(s):")
+        for book_id, title, count in result.embedded:
+            print(f"  {book_id}  {title}  ({count} chunks)")
+    if result.failed:
+        print(f"Not embedded, still ready, run the script again later ({len(result.failed)}):")
+        for book_id, title, reason in result.failed:
+            print(f"  {book_id}  {title}  {reason}")
+        return 1
     return 0
 
 

@@ -173,8 +173,14 @@ at 20 %, embedding at 30 %, the chapter notes fill the rest chapter by chapter.
   needs no model; its vectors cannot be compared with real ones, so books embedded with one must
   be embedded again before the other is used.
 - Books that became `ready` before this stage existed have no embeddings. Once, after deploying
-  it: `docker compose exec worker python scripts/embed_existing_books.py` queues them again, and
-  the worker only embeds them (nothing is parsed again, no notes are written again).
+  it: `docker compose exec worker python scripts/embed_existing_books.py` embeds their chunks
+  itself, batch by batch (`app/worker/backfill.py`). It does not run `process_book` again and
+  never changes a book's status: a ready book stays ready while it is embedded, and also if its
+  embedding fails (the model is down, or the book is at its cost limit), so its summaries are not
+  affected. Questions about a book with a chunk without a vector are refused until it has them;
+  running the script again continues where it stopped. Rejected: queuing `process_book` again,
+  which sets the book to `processing` and, if the embedding fails, leaves a working book
+  `failed`.
 - Chapter notes are written for front matter and chapters, not for back matter (pipeline
   contract, section 5).
 - Chunking and chapter notes are Track A's code, which the worker gets only through

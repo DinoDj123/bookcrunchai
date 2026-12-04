@@ -403,7 +403,7 @@ def sizes(batches: list[list[tuple[int, str, int]]]) -> list[list[int]]:
 
 
 def test_a_batch_has_at_most_the_allowed_number_of_texts() -> None:
-    batches = tasks._batches(rows(10, 10, 10, 10, 10), max_texts=2, max_tokens=1000)
+    batches = tasks.embedding_batches(rows(10, 10, 10, 10, 10), max_texts=2, max_tokens=1000)
 
     assert sizes(batches) == [[10, 10], [10, 10], [10]]
 
@@ -411,13 +411,15 @@ def test_a_batch_has_at_most_the_allowed_number_of_texts() -> None:
 def test_a_batch_stays_within_the_token_budget_of_one_request() -> None:
     """Seen with OpenRouter on 02.12.2026: its provider refuses a request whose texts together
     are longer than the model's context, although each text alone fits."""
-    batches = tasks._batches(rows(3000, 2000, 2000, 500, 5500), max_texts=32, max_tokens=6000)
+    batches = tasks.embedding_batches(
+        rows(3000, 2000, 2000, 500, 5500), max_texts=32, max_tokens=6000
+    )
 
     assert sizes(batches) == [[3000, 2000], [2000, 500], [5500]]
 
 
 def test_a_chunk_over_the_budget_is_sent_alone_not_dropped() -> None:
-    batches = tasks._batches(rows(100, 9000, 100), max_texts=32, max_tokens=6000)
+    batches = tasks.embedding_batches(rows(100, 9000, 100), max_texts=32, max_tokens=6000)
 
     assert sizes(batches) == [[100], [9000], [100]]
     assert [row[0] for batch in batches for row in batch] == [0, 1, 2]  # order kept

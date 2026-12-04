@@ -1,67 +1,103 @@
-"""Embeddings for books that became ready before the embedding stage existed (FR-010).
+"""Embeddings for ready books whose chunks have no vectors (FR-010): books processed before the
+embedding stage existed, and books whose vectors were removed after a change of EMBEDDING_MODEL.
+Without them a question would find no passage (FR-011).
 
-Their chunks have no vectors, so a question about them would find no passage (FR-011).
-queue_books_without_embeddings() hands such books to process_book again. The worker continues
-where a book stands (app.worker.tasks): nothing is parsed or chunked again and no notes are
-written again, so it only embeds, and the book costs only its embeddings.
+embed_ready_books() embeds those chunks itself, in the same batches as the embedding stage of
+process_book (app.worker.tasks), and commits every batch. It does not run process_book again and
+never changes the status of a book. The book stays ready while it is embedded, so its summaries
+can still be requested, and it stays ready if the embedding fails (the model is down, or the book
+has reached its cost limit). The questions API refuses a book with a chunk without a vector (409),
+so nothing wrong is answered meanwhile; running the script again continues where it stopped.
 
-Run by hand, once after the stage is deployed and after a change of EMBEDDING_MODEL (with the old
-vectors set to NULL first): scripts/embed_existing_books.py.
+Run by hand: scripts/embed_existing_books.py.
 """
 
 import logging
+import uuid
+from dataclasses import dataclass, field
 
-from arq.connections import ArqRedis
 from sqlalchemy import exists, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import Book, BookStatus, Chunk, Job, JobStatus, JobType
-from app.worker.queue import enqueue_job
+from app.core.config import get_settings
+from app.db.models import Book, BookStatus, Chunk, UsageStep
+from app.llm.base import LLMError
+from app.llm.factory import make_embedder
+from app.pipeline import (
+    EMBED_BATCH_SIZE,
+    get_embed_texts,
+    get_embedder_override,
+    validate_embeddings,
+)
+from app.worker.tasks import chunks_without_embedding, embedding_batches, store_vectors
 
 logger = logging.getLogger(__name__)
 
 
-async def queue_books_without_embeddings(session: AsyncSession, queue: ArqRedis) -> list[Book]:
-    """Queue the process_book job of every ready book that has a chunk without an embedding, and
-    return those books. Books that are not ready are left alone: a failed one is retried by its
-    owner, and one that is being processed gets its embeddings from the job that is running.
+@dataclass
+class BackfillResult:
+    # (book id, title, number of chunks embedded)
+    embedded: list[tuple[uuid.UUID, str, int]] = field(default_factory=list)
+    # (book id, title, why): these books are still ready, with some chunks still without a vector
+    failed: list[tuple[uuid.UUID, str, str]] = field(default_factory=list)
 
-    The book stays ready until the worker starts on it. If its embedding then fails, the book
-    fails like any other (with the job's error code) and can be retried; nothing is lost.
-    """
+
+async def ready_books_without_embeddings(session: AsyncSession) -> list[tuple[uuid.UUID, str]]:
+    """Ready books with a chunk without an embedding, oldest first. Books that are not ready are
+    left alone: a failed one is retried by its owner, and one that is being processed gets its
+    embeddings from the job that is running."""
     without_vector = exists().where(Chunk.book_id == Book.id, Chunk.embedding.is_(None))
-    books = await session.scalars(
-        select(Book)
+    rows = await session.execute(
+        select(Book.id, Book.title)
         .where(Book.status == BookStatus.READY, without_vector)
-        .order_by(Book.created_at)
+        .order_by(Book.created_at, Book.id)
     )
-    queued: list[Book] = []
-    for book in list(books):
-        job = await session.scalar(
-            select(Job)
-            .where(Job.book_id == book.id, Job.type == JobType.PROCESS_BOOK)
-            .order_by(Job.created_at.desc())
-            .limit(1)
-        )
-        if job is None or job.status != JobStatus.DONE:
-            logger.warning("Book %s is ready but has no finished process_book job", book.id)
-            continue
+    return [(book_id, title) for book_id, title in rows]
 
-        # The job is queued again under its own ID, as a retry does (app.api.books): the worker
-        # skips a job that is done, so it must say "queued", and that must be committed before
-        # the worker can look for it.
-        before = (job.status, job.stage, job.progress)
-        job.status, job.stage, job.progress = JobStatus.QUEUED, None, 0
-        await session.commit()
-        try:
-            accepted = await enqueue_job(queue, job)
-        except Exception:
-            logger.exception("Job %s could not be queued", job.id)
-            accepted = False
-        if accepted:
-            queued.append(book)
-        else:
-            # Back to done: a job that says "queued" with nobody to run it would never end.
-            job.status, job.stage, job.progress = before
+
+async def embed_book(session_factory: async_sessionmaker[AsyncSession], book_id: uuid.UUID) -> int:
+    """Embed every chunk of the book that has no vector yet; return how many. Each batch is
+    committed as soon as it is stored, so after a failure the next run pays only for the rest.
+    Raises LLMError, PipelineContractViolation or a database error; the book is never touched."""
+    settings = get_settings()
+    embed_texts = get_embed_texts()
+    # Like the worker: the fake embedder with BOOKCRUNCH_EMBEDDINGS=fake, otherwise the real one,
+    # which checks the book's cost limit and records the usage (step embed, without a job).
+    embedder = get_embedder_override()
+    if embedder is None:
+        embedder = make_embedder(session_factory, book_id, None)
+
+    async with session_factory() as session:
+        todo = await chunks_without_embedding(session, book_id)
+        await session.commit()  # ends the read, so no transaction is open during the calls
+        for batch in embedding_batches(todo, EMBED_BATCH_SIZE, settings.embedding_batch_tokens):
+            texts = [text for _chunk_id, text, _tokens in batch]
+            vectors = await embed_texts(
+                texts, embedder=embedder, model=settings.embedding_model, step=UsageStep.EMBED
+            )
+            validate_embeddings(vectors, len(texts))
+            await store_vectors(session, batch, vectors)
             await session.commit()
-    return queued
+    return len(todo)
+
+
+async def embed_ready_books(session_factory: async_sessionmaker[AsyncSession]) -> BackfillResult:
+    """Embed the missing chunks of every ready book, one book after another. A book that fails is
+    reported and skipped; the others are still embedded."""
+    async with session_factory() as session:
+        books = await ready_books_without_embeddings(session)
+
+    result = BackfillResult()
+    for book_id, title in books:
+        try:
+            count = await embed_book(session_factory, book_id)
+        except LLMError as error:
+            logger.warning("Book %s not embedded: %s %s", book_id, error.code.value, error)
+            result.failed.append((book_id, title, f"{error.code.value}: {error.message}"))
+        except Exception as error:
+            logger.exception("Book %s not embedded", book_id)
+            result.failed.append((book_id, title, f"{type(error).__name__}: {error}"))
+        else:
+            logger.info("Book %s: %d chunks embedded", book_id, count)
+            result.embedded.append((book_id, title, count))
+    return result

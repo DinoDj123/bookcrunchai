@@ -305,13 +305,7 @@ async def _embed_chunks(ctx: dict[str, Any], session: AsyncSession, job: Job, bo
     total = await session.scalar(
         select(func.count()).select_from(Chunk).where(Chunk.book_id == book.id)
     )
-    rows = await session.execute(
-        select(Chunk.id, Chunk.text, Chunk.token_count)
-        .join(Chapter, Chapter.id == Chunk.chapter_id)
-        .where(Chunk.book_id == book.id, Chunk.embedding.is_(None))
-        .order_by(Chapter.position, Chunk.position)
-    )
-    todo = [(chunk_id, text, tokens) for chunk_id, text, tokens in rows]
+    todo = await chunks_without_embedding(session, book.id)
     total = total or 0
     done = total - len(todo)
 
@@ -328,16 +322,10 @@ async def _embed_chunks(ctx: dict[str, Any], session: AsyncSession, job: Job, bo
     settings = get_settings()
     model = settings.embedding_model
 
-    for batch in _batches(todo, EMBED_BATCH_SIZE, settings.embedding_batch_tokens):
+    for batch in embedding_batches(todo, EMBED_BATCH_SIZE, settings.embedding_batch_tokens):
         texts = [text for _chunk_id, text, _tokens in batch]
         vectors = await _call_embed(ctx, job, embed_texts, texts, embedder, model)
-        await session.execute(
-            update(Chunk),
-            [
-                {"id": chunk_id, "embedding": list(vector)}
-                for (chunk_id, _text, _tokens), vector in zip(batch, vectors, strict=True)
-            ],
-        )
+        await store_vectors(session, batch, vectors)
         done += len(batch)
         job.progress = _embedding_progress(done, total)
         await session.commit()
@@ -347,7 +335,35 @@ async def _embed_chunks(ctx: dict[str, Any], session: AsyncSession, job: Job, bo
 ChunkRow = tuple[uuid.UUID, str, int]
 
 
-def _batches(chunks: list[ChunkRow], max_texts: int, max_tokens: int) -> list[list[ChunkRow]]:
+async def chunks_without_embedding(session: AsyncSession, book_id: uuid.UUID) -> list[ChunkRow]:
+    """The chunks of the book that have no embedding yet, in reading order. Also used by
+    app.worker.backfill."""
+    rows = await session.execute(
+        select(Chunk.id, Chunk.text, Chunk.token_count)
+        .join(Chapter, Chapter.id == Chunk.chapter_id)
+        .where(Chunk.book_id == book_id, Chunk.embedding.is_(None))
+        .order_by(Chapter.position, Chunk.position)
+    )
+    return [(chunk_id, text, tokens) for chunk_id, text, tokens in rows]
+
+
+async def store_vectors(
+    session: AsyncSession, batch: list[ChunkRow], vectors: tuple[tuple[float, ...], ...]
+) -> None:
+    """Store the vectors of one batch, one per chunk in the order of the batch. The caller
+    commits."""
+    await session.execute(
+        update(Chunk),
+        [
+            {"id": chunk_id, "embedding": list(vector)}
+            for (chunk_id, _text, _tokens), vector in zip(batch, vectors, strict=True)
+        ],
+    )
+
+
+def embedding_batches(
+    chunks: list[ChunkRow], max_texts: int, max_tokens: int
+) -> list[list[ChunkRow]]:
     """chunks split in order into the requests of the stage: each at most max_texts texts and
     max_tokens estimated tokens together. A chunk that is over the budget by itself is still
     sent, alone."""

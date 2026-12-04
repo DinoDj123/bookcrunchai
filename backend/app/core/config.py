@@ -51,7 +51,8 @@ class Settings(BaseSettings):
     # or a wrongly priced model, not a price. Set from the first measurements (30.11.2026, Gemma 4
     # through OpenRouter): a book of 47,600 words cost about 0.013 USD with one summary, and the
     # largest test book with all four summaries is estimated at 0.10 USD (specification Appendix D).
-    # The sum covers everything the book ever cost, so questions (Week 3) count too.
+    # The sum covers what processing the book cost (notes, embeddings, summaries); questions (step
+    # qa) are outside it and limited by QUESTION_RATE_LIMIT instead (pipeline contract 13.7).
     book_cost_limit_usd: Decimal = Decimal("0.35")
     # Parallel LLM requests in one worker process, over all its jobs.
     llm_max_concurrency: int = 5
@@ -81,6 +82,10 @@ class Settings(BaseSettings):
     register_rate_limit: int = 5  # registrations per client address per minute
     upload_rate_limit: int = 20
     summary_rate_limit: int = 20  # summary jobs started per user per hour
+    # Questions per user per hour (FR-011). Questions are outside the cost limit per book, so this
+    # is their cost limit: one costs at most about 0.004 USD with google/gemma-4-31b-it (about
+    # 7,000 input and 900 output tokens), so 30 an hour are at most about 0.12 USD per user.
+    question_rate_limit: int = 30
 
     # Signs the session JWT (section 7.3). Must be overridden outside local development.
     jwt_secret: str = "change-me-local-only"

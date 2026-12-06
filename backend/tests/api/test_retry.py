@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
-from app.db.models import Book, Job
+from app.db.models import Book, Chapter, Chunk, Job
 from app.worker.tasks import process_book
 from tests.api.conftest import FakeCounter, FakeQueue, register
 
@@ -95,6 +95,43 @@ async def test_retried_book_is_processed_when_the_cause_is_gone(
     assert (job["status"], job["progress"], job["error_code"]) == ("done", 100, None)
     # The same file uploaded again now returns the processed book.
     assert (await upload(client))["book"]["status"] == "ready"
+
+
+async def test_book_from_before_chunking_and_notes_is_processed_in_full(
+    client: AsyncClient,
+    registered: str,
+    settings: Settings,
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #32: a book that process_book only parsed (week 1), as migration 0003 leaves it:
+    failed, with chapters that have neither chunks nor notes. One retry makes it a book that can
+    be summarised."""
+    monkeypatch.setenv("BOOKCRUNCH_PARSER", "fake")
+    for name in ("FAKE_PARSER_ERROR", "FAKE_PARSER_DELAY", "FAKE_PARSER_FORMAT"):
+        monkeypatch.delenv(name, raising=False)
+    uploaded = await upload(client)
+    book_id, job_id = uuid.UUID(uploaded["book"]["id"]), uuid.UUID(uploaded["job"]["id"])
+    book = await session.get_one(Book, book_id)
+    job = await session.get_one(Job, job_id)
+    book.status = job.status = "failed"
+    book.error_code = job.error_code = "BOOK_NEEDS_REPROCESSING"
+    session.add(
+        Chapter(book_id=book_id, position=1, title="From week 1", kind="chapter", word_count=10)
+    )
+    await session.flush()
+
+    assert (await retry(client, str(book_id))).status_code == 202
+    await run_worker(str(job_id), settings, session_factory)
+
+    await session.refresh(book)
+    assert (book.status, book.error_code) == ("ready", None)
+    chapters = list(await session.scalars(select(Chapter).where(Chapter.book_id == book_id)))
+    assert "From week 1" not in [chapter.title for chapter in chapters]
+    assert all(chapter.notes for chapter in chapters if chapter.kind != "back_matter")
+    chunked = set(await session.scalars(select(Chunk.chapter_id).where(Chunk.book_id == book_id)))
+    assert chunked == {chapter.id for chapter in chapters}
 
 
 @pytest.mark.parametrize(

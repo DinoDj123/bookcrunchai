@@ -331,6 +331,15 @@ the plan the demo runs on. Not deployed yet.
   between saving and enqueuing.
 - **Migrations are checked in CI.** `tests/db` applies all migrations to an empty database, runs
   `alembic check` (fails if a model changed without a migration) and checks the constraints.
+- **Books processed before chunking and chapter notes existed (issue #32).** Until 28.11.2026
+  `process_book` only parsed a book and marked it `ready`. Such a book could not get a summary
+  (`NO_CHAPTER_NOTES`) and could not be processed again, because a retry takes only a failed
+  book. Migration `0003` marks every `ready` book without chunks, or with a chapter that should
+  have notes and has none, as `failed` with `BOOK_NEEDS_REPROCESSING`; the book page then shows
+  why and offers Retry, which does what is missing. Only databases from week 1 have such books;
+  the deployed one does not. Rejected: a retry that also takes a `ready` book, with a 409 for
+  its summary and a button on the Summary tab (new API and UI for books that no version of the
+  application makes any more); only deleting old databases (the dead end stays in the code).
 
 ## Known limitations
 

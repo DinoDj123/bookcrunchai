@@ -360,6 +360,21 @@ def test_citations_are_numbered_by_first_use_and_shared() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("War.", "War [1]."),
+        ("War", "War [1]"),
+        ("He left...", "He left [1]..."),
+        ("Really?!", "Really [1]?!"),
+        ("Rat…", "Rat [1]…"),
+    ],
+)
+def test_markers_go_before_the_final_punctuation(text: str, expected: str) -> None:
+    draft = ask(FakeLLMClient([reply((text, [(1, "the sole art")]))]))
+    assert draft.answer == expected
+
+
 def test_two_quotes_from_one_chunk_are_two_citations() -> None:
     llm = FakeLLMClient([reply(("War.", [(1, "no other aim"), (1, "the sole art")]))])
     draft = ask(llm)

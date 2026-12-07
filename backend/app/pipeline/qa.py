@@ -397,10 +397,12 @@ def _clean_statement(text: str) -> str:
 
 
 def _with_markers(text: str, positions: list[int]) -> str:
+    """The markers at the end of the statement, before its final punctuation if it has any."""
     markers = "".join(f"[{position}]" for position in positions)
-    if text and text[-1] in _FINAL_PUNCTUATION:
-        return f"{text[:-1]} {markers}{text[-1]}"
-    return f"{text} {markers}"
+    body = text.rstrip(_FINAL_PUNCTUATION)
+    if not body:
+        return f"{markers}{text}"
+    return f"{body} {markers}{text[len(body) :]}"
 
 
 def _assemble(

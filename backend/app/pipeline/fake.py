@@ -15,10 +15,10 @@ import math
 import os
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from app.llm.base import EmbeddingResult
 from app.parsing import Chapter, count_words
 
 from .contract import (
@@ -37,15 +37,6 @@ from .contract import (
 if TYPE_CHECKING:
     from app.db.models import UsageStep
     from app.llm.base import Embedder, LLMClient
-
-
-# TODO: remove when app.llm.base has it (Daris's PR), and import it from there.
-@dataclass(frozen=True)
-class EmbeddingResult:
-    vectors: tuple[tuple[float, ...], ...]  # one per text, in the order of the texts
-    model: str
-    input_tokens: int
-    cost_usd: Decimal
 
 
 def _chunk(position: int, text: str, page: int | None) -> ChunkDraft:

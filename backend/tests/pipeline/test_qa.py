@@ -247,6 +247,15 @@ def test_a_verbatim_part_starts_and_ends_at_words_of_the_passage() -> None:
     assert find_verbatim_part("The HEARTS of the people — are the best fortress", text) is None
 
 
+def test_an_ellipsis_without_spaces_ends_the_verbatim_part_after_the_word() -> None:
+    text = (
+        "Consider with thyself presently, it is to go about a man's work that I am stirred up. "
+        "Am I then yet unwilling to go about that, for which I myself was born?"
+    )
+    quote = "it is to go about a man's work that I am stirred up...Am I then unwilling"
+    assert find_verbatim_part(quote, text) == "it is to go about a man's work that I am stirred up"
+
+
 def test_a_verbatim_part_keeps_the_passage_s_typography() -> None:
     text = "He said that ‘the people are the best fortress’ of every prince—and he was right."
     quote = "he said that 'the people are the best fortress' of every prince and he was wrong"

@@ -120,6 +120,7 @@ MIN_PART_WORDS = 6
 MIN_PART_SHARE = 0.5
 
 _SPACE_BEFORE_PUNCTUATION = re.compile(r"\s+([.,;:!?])")
+_ELLIPSIS = re.compile(r"\.{3}|…")
 _FINAL_PUNCTUATION = ".!?…"
 
 
@@ -380,8 +381,9 @@ def _is_word(token: str) -> bool:
 def _part_candidates(quote: str) -> tuple[list[tuple[int, str]], int]:
     """The runs of whole words of quote that are long enough to be accepted, longest first (then
     from the start), each as (words, comparable form); and the number of words of quote. A word is
-    a whitespace-separated token with a letter or digit; a run starts and ends with a word."""
-    tokens = collapse_spaces(quote).split(" ")
+    a whitespace-separated token with a letter or digit; a run starts and ends with a word. An
+    ellipsis separates words: models mark a gap with it, also without spaces ("up...Am")."""
+    tokens = collapse_spaces(_ELLIPSIS.sub(" ", quote)).split(" ")
     words = sum(_is_word(token) for token in tokens)
     needed = max(MIN_PART_WORDS, math.ceil(words * MIN_PART_SHARE))
     before = [0]  # before[i]: words among tokens[:i]

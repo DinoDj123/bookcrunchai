@@ -29,7 +29,16 @@ from app.api.rate_limit import CounterDep, limit_questions
 from app.api.summaries import book_not_ready
 from app.core.config import Settings
 from app.core.errors import AppError
-from app.db.models import BookStatus, Chapter, Chunk, Citation, Language, Question, UsageStep
+from app.db.models import (
+    Book,
+    BookStatus,
+    Chapter,
+    Chunk,
+    Citation,
+    Language,
+    Question,
+    UsageStep,
+)
 from app.db.session import SessionLocal
 from app.llm.base import Embedder, LLMClient, LLMError
 from app.llm.factory import make_embedder, make_llm_client
@@ -131,6 +140,12 @@ async def has_chunks_without_embedding(session: AsyncSession, book_id: uuid.UUID
     return missing is not None
 
 
+async def book_is_gone(session: AsyncSession, book_id: uuid.UUID) -> bool:
+    # Asked from the database, not with session.get(): the session still holds the Book it loaded
+    # at the start of the request.
+    return await session.scalar(select(Book.id).where(Book.id == book_id)) is None
+
+
 async def answer(
     session: AsyncSession,
     models: QuestionModels,
@@ -180,8 +195,9 @@ async def ask_question(
     200 with the answer, also when the book does not answer the question (answerable false, no
     citations). 409 BOOK_NOT_READY until the book is processed and every passage has an
     embedding; 429 RATE_LIMITED after QUESTION_RATE_LIMIT questions in an hour; 502
-    LLM_UNAVAILABLE when the model cannot be reached now (the user may ask again). Nothing is
-    stored when the question fails.
+    LLM_UNAVAILABLE when the model cannot be reached now (the user may ask again); 404
+    BOOK_NOT_FOUND also when the book is deleted while the answer is written. Nothing is stored
+    when the question fails.
     """
     user_id, book_id = user.id, book.id  # read now: the commits below end the transaction
     if book.status != BookStatus.READY:
@@ -206,6 +222,11 @@ async def ask_question(
         logger.error("Question about book %s: model request failed: %s", book_id, error)
         raise AppError(502, error.code.value, "The answer could not be written.") from error
     except Exception as error:
+        # A model call writes its llm_usage row for this book, in a session of its own. When the
+        # owner deletes the book while the model works, the database refuses that row
+        # (llm_usage.book_id), and the book is simply not there any more.
+        if isinstance(error, IntegrityError) and await book_is_gone(session, book_id):
+            raise AppError(404, "BOOK_NOT_FOUND", "Book not found.") from error
         # PipelineContractViolation or anything else: a bug, most likely in the pipeline (Track
         # A). The text of the question is not logged (specification 4.2).
         logger.exception("Question about book %s failed", book_id)

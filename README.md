@@ -424,9 +424,16 @@ Written as features land.
 - The rate limit windows are fixed, so a client can send up to twice the limit around the moment
   a window ends. Uploads sent at the same moment can also go over the upload limit by a few,
   because the limit is checked before the upload and counted after it.
-- With a free LLM provider a book can fail within a minute with "The AI service is not available
-  at the moment": a call is tried 3 times within 6 seconds and a job 3 times within about 15
-  seconds, while a provider's limit or overload often lasts longer. Notes that are already written
-  are kept, so pressing Retry continues with the remaining chapters (issue #33).
+- When the LLM provider is over its limit or overloaded, a call is tried 3 times within 6 seconds
+  and the job 3 times, 30 s and then 60 s apart (`LLM_RETRY_DELAY_SECONDS` in
+  `backend/app/worker/jobs.py`), so the last try starts a full minute after the one before it and
+  a per-minute limit has freed up by then. With 5 s and 10 s, as for other errors, a book failed
+  within a minute (issue #33). While the job waits, the book page shows its stage and the progress
+  stands still. A provider that stays unavailable for about two minutes still fails the book with
+  "The AI service is not available at the moment"; notes that are already written are kept, so
+  pressing Retry continues with the remaining chapters. Not done: throttling the requests to a
+  configured limit of the provider (specification 11.3), which helps only where the limit is
+  known and low (a free tier), and keeping the finished parts of a summary between the tries of
+  its job: a summary starts from the beginning on every try.
 - The question history returns the latest 100 questions of a book, without paging. An answer is
   not streamed: the user waits for the whole answer (specification 4.1: under 15 seconds).

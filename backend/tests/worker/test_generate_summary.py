@@ -383,9 +383,11 @@ async def test_unavailable_llm_is_retried_by_the_queue(
     use_summary(monkeypatch, write)
     summary, job = await request_summary(session, ready_book)
 
-    with pytest.raises(arq.Retry):
+    with pytest.raises(arq.Retry) as retried:
         await generate_summary(ctx, str(job.id))
     await refresh(session, summary, job)
+    # The long wait of an unavailable LLM service (issue #33), in ARQ's milliseconds.
+    assert retried.value.defer_score == 30_000
     assert summary.status == "running"
     assert job.status == "running"
 

@@ -201,11 +201,13 @@ async def test_retried_job_continues_with_the_missing_notes(
     unavailable = LLMError(LLMErrorCode.LLM_UNAVAILABLE, "overloaded", retryable=True)
     use_notes(monkeypatch, failing_at(3, unavailable))
 
-    with pytest.raises(arq.Retry):
+    with pytest.raises(arq.Retry) as retried:
         await process_book(ctx, str(queued_job.id))
     await session.refresh(queued_job)
     await session.refresh(book)
 
+    # The long wait of an unavailable LLM service (issue #33), in ARQ's milliseconds.
+    assert retried.value.defer_score == 30_000
     assert queued_job.status == "running"
     assert book.status == "processing"
     assert [c.position for c in await chapters_of(session, book) if c.notes] == [1, 2, 4]

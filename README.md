@@ -130,6 +130,7 @@ All under `/api/v1`; the full reference is the OpenAPI page at `/api/v1/docs`.
 | `POST /auth/logout`, `GET /auth/me` | End the session; current user |
 | `POST /books` | Upload an EPUB or PDF (multipart field `file`, at most 50 MB): 202 with the book and its job, or 200 with the existing book if this user already uploaded the same file |
 | `POST /books/{id}/retry` | Process a failed book again: 202 with the book and its job, 409 `BOOK_NOT_FAILED` for a book that is being processed or is ready, 503 `QUEUE_UNAVAILABLE` if it cannot be queued now (the book stays `failed`) |
+| `DELETE /books/{id}` | Delete an own book with everything made from it (chapters, chunks, summaries, questions, jobs, usage rows) and its file: 204. 404 `BOOK_NOT_FOUND` for another user's book, 409 `DEMO_BOOK` for a demo book, 409 `BOOK_BUSY` while one of its jobs is running (processing or a summary); a job that only waits in the queue is deleted with the book and skipped by the worker |
 | `GET /books` | The library: own books and demo books, newest first (`is_demo` tells them apart) |
 | `GET /books/{id}` | One book with `chapter_count`, `active_job` (the processing job to poll, or null; summary jobs are not included), `error_message` of a failed book and usage totals |
 | `GET /books/{id}/chapters` | Table of contents: `position`, `title`, `kind`, `word_count`, `has_notes` |

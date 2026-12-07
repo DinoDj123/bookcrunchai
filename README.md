@@ -163,13 +163,27 @@ The API saves a row in `jobs` and puts only its ID on the Redis queue (`app/work
 worker (`app/worker/tasks.py`) reads the job and the book from PostgreSQL, runs the pipeline and
 writes status, results and errors back. PostgreSQL is the only place where job status lives.
 
-`process_book` runs the stages **parsing → chunking → chapter notes**, then marks the book `ready`
-(embedding comes in week 3). `jobs.progress` is one percentage for the whole job: parsing ends at
-10 %, chunking at 20 %, the chapter notes fill the rest chapter by chapter.
+`process_book` runs the stages **parsing → chunking → embedding → chapter notes**, then marks the
+book `ready`. `jobs.progress` is one percentage for the whole job: parsing ends at 10 %, chunking
+at 20 %, embedding at 30 %, the chapter notes fill the rest chapter by chapter.
 
-- Chapters and their chunks are stored together as soon as chunking is done, and every chapter's
-  notes as soon as they arrive. A retried job continues from there: a book that already has chunks
-  is not parsed again, and only chapters without notes get notes, so no LLM call is paid twice.
+- Chapters and their chunks are stored together as soon as chunking is done, the embeddings batch
+  by batch (at most 32 chunks and `EMBEDDING_BATCH_TOKENS` estimated tokens per request), and every chapter's notes as soon as they arrive. A retried job continues
+  from there: a book that already has chunks is not parsed again, only chunks without an embedding
+  are embedded, and only chapters without notes get notes, so no model call is paid twice.
+- Every chunk gets an embedding (FR-010) from the embedding model (`EMBEDDING_MODEL`, bge-m3),
+  called through the embedder of `app/llm`. `BOOKCRUNCH_EMBEDDINGS=fake` uses a fake embedder that
+  needs no model; its vectors cannot be compared with real ones, so books embedded with one must
+  be embedded again before the other is used.
+- Books that became `ready` before this stage existed have no embeddings. Once, after deploying
+  it: `docker compose exec worker python scripts/embed_existing_books.py` embeds their chunks
+  itself, batch by batch (`app/worker/backfill.py`). It does not run `process_book` again and
+  never changes a book's status: a ready book stays ready while it is embedded, and also if its
+  embedding fails (the model is down, or the book is at its cost limit), so its summaries are not
+  affected. Questions about a book with a chunk without a vector are refused until it has them;
+  running the script again continues where it stopped. Rejected: queuing `process_book` again,
+  which sets the book to `processing` and, if the embedding fails, leaves a working book
+  `failed`.
 - Chapter notes are written for front matter and chapters, not for back matter (pipeline
   contract, section 5).
 - Chunking and chapter notes are Track A's code, which the worker gets only through
@@ -281,7 +295,9 @@ one service only), plus PostgreSQL with pgvector and Redis. Every merge to `main
 setup, the variables, troubleshooting and backups are in [docs/deploy.md](docs/deploy.md). The
 worker dumps the database to the storage volume every day and keeps the newest 7 dumps
 (`backend/app/worker/backup.py`, specification 4.5), because Railway's volume backups are not in
-the plan the demo runs on. Not deployed yet.
+the plan the demo runs on. Deployed since 01.12.2026 at
+<https://proxy-production-43ff3358.up.railway.app>; what has and has not been checked there is at
+the top of the guide.
 
 ## Design decisions
 

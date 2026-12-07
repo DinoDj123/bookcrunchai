@@ -2,14 +2,17 @@
 question and read the history. With BOOKCRUNCH_EMBEDDINGS=fake and BOOKCRUNCH_QA=fake, so no model
 is called; retrieval is the real one, on PostgreSQL with pgvector. Needs TEST_DATABASE_URL."""
 
+import asyncio
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.api.questions as questions_api
@@ -17,12 +20,15 @@ from app.api.questions import QuestionModels, get_question_models
 from app.core.config import Settings
 from app.db.models import Book, Chapter, Chunk, Citation, LlmUsage, Question, UsageStep
 from app.llm.base import LLMClient, LLMError, LLMErrorCode
+from app.llm.client import OpenAICompatibleLLMClient
 from app.llm.fake import FakeLLMClient
+from app.llm.pricing import ModelPrice
 from app.main import app
 from app.pipeline import AnswerDraft, CitationDraft, Passage, get_retrieve_passages
 from app.pipeline.fake import fake_answer_question, fake_vector
 from tests.api.conftest import FakeCounter
 from tests.api.test_library import add_book, add_user
+from tests.llm.conftest import FakeSdk, completion
 
 pytestmark = pytest.mark.anyio
 
@@ -626,6 +632,61 @@ async def test_any_other_exception_is_an_internal_error(
 ) -> None:
     book = await add_indexed_book(session, registered)
     error = RuntimeError("a bug")
+    monkeypatch.setattr(questions_api, "get_answer_question", lambda: failing_with(error))
+
+    response = await client.post(questions_path(book), json=ask())
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "INTERNAL_ERROR"
+    assert await count(session, Question) == 0
+
+
+async def test_a_book_deleted_while_the_model_answers_is_not_found(
+    client: AsyncClient,
+    registered: str,
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    fake_models: FakeModels,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner deletes the book in another tab while the model writes the answer. The real
+    client then cannot write the llm_usage row of its call (llm_usage.book_id), and that is where
+    the request notices: 404, as for any book that is not there, not 500."""
+    book = await add_indexed_book(session, registered)
+    llm = OpenAICompatibleLLMClient(
+        sdk=FakeSdk([completion("an answer")]),  # type: ignore[arg-type]
+        session_factory=session_factory,
+        book_id=book.id,
+        job_id=None,
+        prices={settings.llm_model_strong: ModelPrice(Decimal(0), Decimal(0))},
+        cost_limit_usd=Decimal("2.00"),
+        semaphore=asyncio.Semaphore(1),
+    )
+    monkeypatch.setattr(fake_models, "llm", lambda book_id: llm)
+
+    async def answer_question(question: str, passages: Any, **kwargs: Any) -> AnswerDraft:
+        await session.execute(delete(Book).where(Book.id == book.id))  # the other request
+        await kwargs["llm"].complete(
+            step=UsageStep.QA, model=kwargs["model"], system="", user=question, max_tokens=900
+        )
+        raise AssertionError("the usage row of a deleted book cannot be written")
+
+    monkeypatch.setattr(questions_api, "get_answer_question", lambda: answer_question)
+
+    response = await client.post(questions_path(book), json=ask())
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "BOOK_NOT_FOUND"
+
+
+async def test_a_failed_write_for_a_book_that_is_still_there_is_an_internal_error(
+    client: AsyncClient, registered: str, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a deleted book is "not found". Any other row the database refuses while the question
+    is answered is a bug, and must not be hidden behind a 404."""
+    book = await add_indexed_book(session, registered)
+    error = IntegrityError("INSERT INTO llm_usage ...", {}, Exception("check constraint"))
     monkeypatch.setattr(questions_api, "get_answer_question", lambda: failing_with(error))
 
     response = await client.post(questions_path(book), json=ask())

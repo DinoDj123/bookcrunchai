@@ -184,7 +184,9 @@ export function AskTab({ bookId, bookStatus }: Props) {
 
   return (
     <div className="flex flex-col gap-6">
-      {loadError ? (
+      {/* Shown next to the answers, not instead of them: a question asked after the history failed
+          to load has its answer in `history`, and that answer must be seen. */}
+      {loadError && (
         <Alert variant="destructive">
           <AlertTitle>The earlier questions could not be loaded</AlertTitle>
           <AlertDescription>{loadError}</AlertDescription>
@@ -199,26 +201,28 @@ export function AskTab({ bookId, bookStatus }: Props) {
             Try again
           </Button>
         </Alert>
-      ) : history === null ? (
+      )}
+
+      {history === null && !loadError && (
         <Skeleton className="h-32 w-full" aria-label="Loading the earlier questions" />
-      ) : (
-        history.length > 0 && (
-          <section aria-label="Earlier questions" className="flex flex-col gap-4">
-            {history.map((asked) => (
-              <AnswerView
-                key={asked.id}
-                bookId={bookId}
-                answer={asked}
-                language={asked.language}
-                current={focused === questionAnchor(asked.id)}
-                // Next.js keeps this page's state while the reader is open (React Activity) and
-                // shows it again on Back, running the effects again: the scroll below then brings
-                // this answer into view.
-                onOpenCitation={() => setFocused(questionAnchor(asked.id))}
-              />
-            ))}
-          </section>
-        )
+      )}
+
+      {history !== null && history.length > 0 && (
+        <section aria-label="Earlier questions" className="flex flex-col gap-4">
+          {history.map((asked) => (
+            <AnswerView
+              key={asked.id}
+              bookId={bookId}
+              answer={asked}
+              language={asked.language}
+              current={focused === questionAnchor(asked.id)}
+              // Next.js keeps this page's state while the reader is open (React Activity) and
+              // shows it again on Back, running the effects again: the scroll below then brings
+              // this answer into view.
+              onOpenCitation={() => setFocused(questionAnchor(asked.id))}
+            />
+          ))}
+        </section>
       )}
 
       {pending && (

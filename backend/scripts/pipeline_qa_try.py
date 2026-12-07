@@ -14,9 +14,10 @@ here as pgvector does it) are given to answer_question() with LLM_MODEL_STRONG. 
 For every question the script prints and writes to a JSON report: the rank of the expected
 chapter in the top RETRIEVAL_K (or null), the distance of the nearest passage, answerable, the
 statements and citations the model gave and how many of them passed the check, the warnings,
-the time, the input and output tokens, and the answer with its citations. The report goes to
---output (default: the system temp folder, outside the repository; never commit it). At the end
-the distances of the nearest passage are summed up for calibrating MAX_RELEVANT_DISTANCE.
+the time, the input and output tokens, the answer with its citations and the raw answers of the
+model (to see why a quote failed the check). The report goes to --output (default: the system
+temp folder, outside the repository; never commit it). At the end the distances of the nearest
+passage are summed up for calibrating MAX_RELEVANT_DISTANCE.
 
 The server and the key come from the settings (LLM_BASE_URL, LLM_API_KEY in .env; --base-url
 overrides the server). Free with Ollama (`ollama pull bge-m3`, `ollama pull gemma3:12b`, and a
@@ -195,6 +196,7 @@ async def ask(
         "llm_calls": len(calls),
         "input_tokens": sum(c[1] for c in calls) + sum(c[2] for c in question_embed),
         "output_tokens": sum(c[2] for c in calls),
+        "raw_answers": llm.texts[texts:],  # what the model wrote, before the check
     }
     if draft is None:
         return record

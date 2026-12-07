@@ -74,3 +74,38 @@ jobs:
         run: |
           cp .env.example .env
           docker compose build
+
+  # The happy path in a real browser (frontend/e2e), on the stack of docker-compose.e2e.yml: the
+  # same images behind the proxy, with every model call faked.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Start the e2e stack
+        run: npm run e2e:up
+      - name: End-to-end test
+        run: npm run e2e
+      - name: Keep the logs of the containers
+        if: failure()
+        run: |
+          mkdir -p test-results
+          npm run --silent e2e:compose -- logs --no-color > test-results/containers.log 2>&1
+      - name: Keep the trace of the failed run
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-results
+          path: frontend/test-results/
+          retention-days: 7

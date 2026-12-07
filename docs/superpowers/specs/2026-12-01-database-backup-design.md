@@ -101,9 +101,13 @@ migration or a mistaken deletion before the presentation on 14.12.2026.
     `alembic upgrade head`.
   - The copy outside Railway lets `pg_dump` write the file into a mounted folder: redirecting its
     output with `>` in Windows PowerShell re-encodes the dump and `pg_restore` rejects it (tried).
-  - Left as they are, for a later decision: a dump interrupted by a deployment is not made again
-    that day; ARQ evaluates the hour in the container's time zone (UTC in the image); `pg_dump`
-    is started without `--no-password`; `PG*` variables of the worker's environment reach
+  - Done afterwards, at Daris's request: a dump interrupted by a stopping worker is made again by
+    the next one (the cron task has two tries, and `pg_dump` is killed when the task is
+    cancelled), and the worker's time zone is set to UTC, so the hour does not depend on the
+    machine. Tried with ARQ and Redis in a container set to another time zone: the task fired at
+    the UTC hour, SIGTERM to the worker ended `pg_dump`, and a second worker made the dump as
+    `try=2` about a minute later (ARQ holds a cancelled cron task for 60 seconds).
+  - Left as they are, for a later decision: `pg_dump` is started without `--no-password`; `PG*` variables of the worker's environment reach
     `pg_dump`; a hand-made file named `bookcrunch_<anything>.dump` in the backups directory
     counts as one of the 7; the test with `notes.txt` covers the clean-up of partial files only.
 

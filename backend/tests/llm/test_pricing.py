@@ -52,3 +52,9 @@ def test_the_default_models_have_a_price() -> None:
 
     assert settings.llm_model_fast in get_prices()
     assert settings.llm_model_strong in get_prices()
+    assert settings.embedding_model in get_prices()
+
+
+def test_bge_m3_through_openrouter_costs_a_cent_per_million_tokens() -> None:
+    """The price of both its providers on 02.12.2026; an embedding has no output tokens."""
+    assert get_prices()["baai/bge-m3"] == ModelPrice(Decimal("0.01"), Decimal("0"))

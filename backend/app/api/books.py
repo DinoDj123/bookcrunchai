@@ -1,5 +1,5 @@
-"""Book endpoints: upload (FR-002) with de-duplication per user (FR-014), and retry of failed
-processing (FR-012)."""
+"""Book endpoints: upload (FR-002) with de-duplication per user (FR-014), retry of failed
+processing (FR-012) and deletion of an own book (FR-015)."""
 
 import hashlib
 import logging
@@ -12,7 +12,7 @@ from arq.connections import ArqRedis
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
@@ -380,3 +380,51 @@ async def retry_book(
         book=BookBrief(id=book.id, title=book.title, status=book.status),
         job=JobBrief(id=job.id, status=job.status),
     )
+
+
+@router.delete("/{book_id}", status_code=204)
+async def delete_book(
+    book_id: uuid.UUID, user: CurrentUser, session: SessionDep, settings: SettingsDep
+) -> Response:
+    """Delete an own book with everything made from it and its file (FR-015).
+
+    204 when it is gone; 404 BOOK_NOT_FOUND for another user's book; 409 DEMO_BOOK for a demo book
+    (nobody may delete it, specification 7.3); 409 BOOK_BUSY while a job of the book is running
+    (processing or a summary). Jobs that only wait in the queue are deleted with the book.
+    """
+    # Locked, so that a retry or a second delete of the same book waits for this one.
+    book = await session.scalar(
+        select(Book)
+        .where(Book.id == book_id, or_(Book.owner_id == user.id, Book.is_demo))
+        .with_for_update()
+    )
+    if book is None:
+        raise AppError(404, "BOOK_NOT_FOUND", "Book not found.")
+    if book.is_demo:
+        raise AppError(409, "DEMO_BOOK", "Demo books cannot be deleted.")
+
+    # A running job would fail on its next write, be tried again and fill the log with errors, and
+    # a model call in flight would be paid for nothing; so a book is not deleted while one of its
+    # jobs runs. A job that hangs is failed by fail_stale_jobs, so this does not block for ever.
+    # A job that only waits in the queue goes with the book: the worker skips a job it cannot
+    # find. The jobs are locked, so that the worker cannot start one between this check and the
+    # delete (it waits, then finds the job gone).
+    statuses = await session.scalars(
+        select(Job.status).where(Job.book_id == book.id).with_for_update()
+    )
+    if JobStatus.RUNNING in set(statuses):
+        raise AppError(
+            409, "BOOK_BUSY", "The book is still being processed. Delete it once that has finished."
+        )
+
+    stored_path = Path(settings.storage_dir) / book.file_path
+    # Chapters, chunks, summaries, questions, jobs and usage rows go with it (ON DELETE CASCADE,
+    # specification 6.3).
+    await session.execute(delete(Book).where(Book.id == book.id))
+    await session.commit()
+    try:
+        stored_path.unlink(missing_ok=True)
+    except OSError:
+        # The book is gone for the user either way; a file left behind only takes space.
+        logger.exception("The file of deleted book %s could not be removed", book_id)
+    return Response(status_code=204)

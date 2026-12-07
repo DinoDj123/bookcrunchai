@@ -1,10 +1,11 @@
 // Chapters are addressed inside the book page as #chapter-<position>, for example
-// /books/<id>#chapter-3. The Contents tab gives every chapter that id; a link to it from anywhere
-// on the page (a key idea in the summary, FR-009) opens the Contents tab at that chapter.
+// /books/<id>#chapter-3. The Contents tab gives every chapter that id; an address with it opens
+// the book page on the Contents tab at that chapter. The chapter reader's back link uses it.
+// The text of a chapter is in the reader (/books/<id>/chapters/<position>): key ideas (FR-009)
+// and the entries of the Contents tab link there.
 //
-// Use a plain <a href="#chapter-3"> for such links: the page reacts to the browser's hashchange
-// event, which a history.pushState navigation does not fire. Give the link
-// onClick={() => reopenChapterAnchor(3)} too, for the click that does not change the address.
+// A plain <a href="#chapter-3"> on the book page works too: the page reacts to the browser's
+// hashchange event, which a history.pushState navigation does not fire.
 
 import { useSyncExternalStore } from "react";
 
@@ -18,16 +19,6 @@ export function chapterAnchor(position: number): string {
 export function currentChapterAnchor(): string | null {
   const anchor = window.location.hash.slice(1);
   return CHAPTER_ANCHOR.test(anchor) ? anchor : null;
-}
-
-/** For the onClick of a link to a chapter. When the address already has that anchor (the same
- *  key idea clicked again after going back to the summary), following the link changes nothing
- *  and the browser fires no hashchange. This fires it, so the page opens the Contents tab as it
- *  did on the first click. */
-export function reopenChapterAnchor(position: number): void {
-  if (window.location.hash === `#${chapterAnchor(position)}`) {
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-  }
 }
 
 function subscribe(onChange: () => void): () => void {

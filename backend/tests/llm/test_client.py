@@ -268,6 +268,56 @@ async def test_cost_limit_counts_calls_of_earlier_jobs_of_the_same_book(
     assert sdk.requests == []
 
 
+async def test_a_question_is_answered_although_the_book_has_reached_its_cost_limit(
+    session: AsyncSession, session_factory: async_sessionmaker[AsyncSession], book: Book
+) -> None:
+    """Step qa is outside the cost limit per book (pipeline contract 13.7): a question must not
+    fail because the book was expensive to process. The call is still recorded."""
+    session.add(
+        LlmUsage(
+            book_id=book.id,
+            step="map",
+            model=MODEL,
+            input_tokens=1,
+            output_tokens=1,
+            cost_usd=Decimal("2.50"),
+        )
+    )
+    await session.flush()
+    sdk = FakeSdk([completion("the answer")])
+
+    result = await complete(
+        make_client(sdk, session_factory, book, cost_limit="2.00"), step=UsageStep.QA
+    )
+
+    assert result.text == "the answer"
+    assert sorted(row.step for row in await usage_rows(session, book)) == ["map", "qa"]
+
+
+async def test_the_cost_of_questions_does_not_count_towards_the_limit(
+    session: AsyncSession, session_factory: async_sessionmaker[AsyncSession], book: Book
+) -> None:
+    """Otherwise many questions about a book would block its later summaries."""
+    session.add(
+        LlmUsage(
+            book_id=book.id,
+            step="qa",
+            model=MODEL,
+            input_tokens=1,
+            output_tokens=1,
+            cost_usd=Decimal("2.50"),
+        )
+    )
+    await session.flush()
+    sdk = FakeSdk([completion("the summary")])
+
+    result = await complete(
+        make_client(sdk, session_factory, book, cost_limit="2.00"), step=UsageStep.REDUCE
+    )
+
+    assert result.text == "the summary"
+
+
 async def test_cost_of_another_book_does_not_count(
     session: AsyncSession, session_factory: async_sessionmaker[AsyncSession], book: Book
 ) -> None:
@@ -421,6 +471,21 @@ async def test_rejected_request_is_not_retried(
     assert raised.value.retryable is False
     assert len(sdk.requests) == 1
     assert sleeps.delays == []
+
+
+async def test_no_endpoints_is_not_retried_by_the_llm_client(
+    session_factory: async_sessionmaker[AsyncSession], book: Book
+) -> None:
+    """Only the embedder treats OpenRouter's "No endpoints found" as temporary: it fixes one
+    provider (EMBEDDING_PROVIDER), the LLM client does not."""
+    body = {"message": "No endpoints found for some/model.", "code": 404}
+    sdk = FakeSdk([status_error(404, body=body), completion()])
+
+    with pytest.raises(LLMError) as raised:
+        await complete(make_client(sdk, session_factory, book))
+
+    assert raised.value.retryable is False
+    assert len(sdk.requests) == 1
 
 
 async def test_rate_limit_waits_as_long_as_the_api_asks_up_to_a_cap(

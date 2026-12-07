@@ -2,23 +2,25 @@
 a task gets only the job ID from the queue, reads its input from the database and writes status,
 progress and results back to it.
 
-process_book runs the stages parsing -> chunking -> chapter notes (Appendix C) and then marks the
-book ready. Embedding is added in week 3. Chunking and chapter notes come from Track A through
-app.pipeline (docs/contracts/pipeline.md). generate_summary runs the reduce step for one summary
+process_book runs the stages parsing -> chunking -> embedding -> chapter notes (Appendix C) and
+then marks the book ready. Chunking, the embeddings and the chapter notes come from Track A
+through app.pipeline (docs/contracts/pipeline.md); the embedding model is called through the
+embedder of app.llm. generate_summary runs the reduce step for one summary
 (FR-008): one length and one language, from the chapter notes. The reduce step is Track A's
 write_book_summary (app.pipeline.summary), or a fake that needs no model (app.worker.summary_step).
 
 Every stage is stored as soon as it is finished, and a retried job continues from there
-(specification 4.5): a book that already has chunks is not parsed or chunked again, and only the
-chapters without notes get notes. So a retry never pays twice for the same chapter notes.
+(specification 4.5): a book that already has chunks is not parsed or chunked again, only the
+chunks without an embedding are embedded, and only the chapters without notes get notes. So a
+retry never pays twice for the same embeddings or chapter notes.
 
 What every task shares (skipping a finished job, "running", retries, failing with a code) is
 run_job in app.worker.jobs. How failures are handled, so that a book never stays in "processing"
 (specification 4.5):
 - The parser rejects the file, breaks the contract, crashes or hangs: the job fails at once
-  (JobFailed). The same file would fail the same way again. The same for the chunker and the
-  chapter notes code.
-- An LLM call that cannot succeed (cost limit, refused request): the job fails at once.
+  (JobFailed). The same file would fail the same way again. The same for the chunker, the
+  embeddings code and the chapter notes code.
+- A call to a model that cannot succeed (cost limit, refused request): the job fails at once.
 - Anything else (database, network, the LLM service unavailable): run_job has ARQ run the job
   again until MAX_TRIES is reached, then fails it. A worker that died in the middle is covered
   there too.
@@ -34,7 +36,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, exists, select
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -53,10 +55,11 @@ from app.db.models import (
     Summary,
     SummaryLength,
     SummaryStatus,
+    UsageStep,
 )
 from app.db.queries import latest_summary_job
-from app.llm.base import LLMClient, LLMError, LLMErrorCode
-from app.llm.factory import make_llm_client
+from app.llm.base import Embedder, LLMClient, LLMError, LLMErrorCode
+from app.llm.factory import make_embedder, make_llm_client
 from app.parsing import (
     ChapterKind,
     ContractViolation,
@@ -66,15 +69,20 @@ from app.parsing import (
     validate_parsed_book,
 )
 from app.pipeline import (
+    EMBED_BATCH_SIZE,
     NOTES_KINDS,
     ChapterForNotes,
     ChunkDraft,
+    EmbedTextsFn,
     PipelineContractViolation,
     WriteChapterNotesFn,
     get_chunk_chapter,
+    get_embed_texts,
+    get_embedder_override,
     get_write_chapter_notes,
     validate_chapter_notes,
     validate_chunks,
+    validate_embeddings,
 )
 from app.pipeline.summary import BookForSummary, BookSummaryDraft, ChapterNotes, SummaryError
 from app.worker.jobs import GENERIC_ERROR_MESSAGE, INTERNAL_ERROR, MAX_TRIES, JobFailed, run_job
@@ -105,14 +113,18 @@ CHUNK_TIMEOUT_SECONDS: float = 60
 STALE_AFTER_SECONDS = JOB_TIMEOUT_SECONDS + 120
 
 # jobs.progress is one percentage for the whole job, so the bar in the UI never goes back:
-# parsing ends at 10 %, chunking at 20 %, and chapter notes fill the rest, chapter by chapter.
+# parsing ends at 10 %, chunking at 20 %, embedding at 30 % (batch by batch), and chapter notes
+# fill the rest, chapter by chapter.
 PROGRESS_PARSED = 10
 PROGRESS_CHUNKED = 20
+PROGRESS_EMBEDDED = 30
 
 PARSER_CONTRACT_VIOLATION = "PARSER_CONTRACT_VIOLATION"
 PARSER_INTERNAL_ERROR = "PARSER_INTERNAL_ERROR"
 CHUNKER_CONTRACT_VIOLATION = "CHUNKER_CONTRACT_VIOLATION"
 CHUNKER_INTERNAL_ERROR = "CHUNKER_INTERNAL_ERROR"
+EMBEDDING_CONTRACT_VIOLATION = "EMBEDDING_CONTRACT_VIOLATION"
+EMBEDDING_INTERNAL_ERROR = "EMBEDDING_INTERNAL_ERROR"
 NOTES_CONTRACT_VIOLATION = "NOTES_CONTRACT_VIOLATION"
 NOTES_INTERNAL_ERROR = "NOTES_INTERNAL_ERROR"
 NO_CHAPTER_NOTES = "NO_CHAPTER_NOTES"
@@ -141,7 +153,7 @@ logger = logging.getLogger(__name__)
 
 
 async def process_book(ctx: dict[str, Any], job_id: str) -> None:
-    """Parse, chunk and write chapter notes for the book of a process_book job.
+    """Parse, chunk, embed and write chapter notes for the book of a process_book job.
 
     ctx comes from ARQ: session_factory and storage_dir are set in WorkerSettings.on_startup.
     """
@@ -155,10 +167,11 @@ async def _process(ctx: dict[str, Any], session: AsyncSession, job: Job) -> None
 
     # Chapters and chunks are stored together, so chunks mean both stages are done.
     if await session.scalar(select(exists().where(Chunk.book_id == book.id))):
-        logger.info("Job %s: book %s is already chunked, continuing with notes", job.id, book.id)
+        logger.info("Job %s: book %s is already chunked, continuing from there", job.id, book.id)
     else:
         await _parse_and_chunk(ctx, session, job, book)
 
+    await _embed_chunks(ctx, session, job, book)
     await _write_notes(ctx, session, job, book)
     # Not committed here: run_job commits it together with the job becoming "done".
     book.status = BookStatus.READY
@@ -212,7 +225,7 @@ async def _parse_and_chunk(
 
     await _save_parsed_book(session, book, parsed, chunks)
     job.progress = PROGRESS_CHUNKED
-    # Committed now, not at the end of the job: a retry after a failure in the notes stage starts
+    # Committed now, not at the end of the job: a retry after a failure in a later stage starts
     # from here instead of parsing again (specification 4.5).
     await session.commit()
 
@@ -238,7 +251,7 @@ async def _save_parsed_book(
     already checked that titles, author and language fit their columns. The caller commits, so the
     old chapters and their chunks are replaced by the new ones in one transaction and
     re-processing never duplicates them."""
-    # Chunks, and later embeddings and citations, go with their chapters (ON DELETE CASCADE).
+    # Chunks, with their embeddings and citations, go with their chapters (ON DELETE CASCADE).
     await session.execute(delete(Chapter).where(Chapter.book_id == book.id))
     for chapter in parsed.chapters:
         chapter_id = uuid.uuid4()
@@ -273,13 +286,135 @@ async def _save_parsed_book(
     book.chapters_detected = parsed.chapters_detected
 
 
+# --------------------------------------------------------------------------- embedding
+
+
+def _embedding_progress(done: int, total: int) -> int:
+    if total == 0:
+        return PROGRESS_EMBEDDED
+    return PROGRESS_CHUNKED + (PROGRESS_EMBEDDED - PROGRESS_CHUNKED) * done // total
+
+
+async def _embed_chunks(ctx: dict[str, Any], session: AsyncSession, job: Job, book: Book) -> None:
+    """An embedding (FR-010) for every chunk of the book that has none yet, in reading order, in
+    batches of at most EMBED_BATCH_SIZE texts (pipeline contract 13) and EMBEDDING_BATCH_TOKENS
+    estimated tokens. Each batch is committed as soon as its vectors are stored, so a failure
+    later keeps them and a retried job pays only for the rest. This is also how a book processed
+    before this stage existed gets its embeddings: processed again, it has nothing else left to
+    do."""
+    total = await session.scalar(
+        select(func.count()).select_from(Chunk).where(Chunk.book_id == book.id)
+    )
+    todo = await chunks_without_embedding(session, book.id)
+    total = total or 0
+    done = total - len(todo)
+
+    job.stage = JobStage.EMBEDDING
+    job.progress = _embedding_progress(done, total)
+    await session.commit()
+    if not todo:
+        return
+
+    embed_texts = get_embed_texts()
+    # BOOKCRUNCH_EMBEDDINGS=fake gives a fake embedder; otherwise the real one, which records the
+    # usage for this book and job and checks the book's cost limit.
+    embedder = get_embedder_override() or make_embedder(ctx["session_factory"], book.id, job.id)
+    settings = get_settings()
+    model = settings.embedding_model
+
+    for batch in embedding_batches(todo, EMBED_BATCH_SIZE, settings.embedding_batch_tokens):
+        texts = [text for _chunk_id, text, _tokens in batch]
+        vectors = await _call_embed(ctx, job, embed_texts, texts, embedder, model)
+        await store_vectors(session, batch, vectors)
+        done += len(batch)
+        job.progress = _embedding_progress(done, total)
+        await session.commit()
+
+
+# A chunk as the embedding stage reads it: its id, text and token_count.
+ChunkRow = tuple[uuid.UUID, str, int]
+
+
+async def chunks_without_embedding(session: AsyncSession, book_id: uuid.UUID) -> list[ChunkRow]:
+    """The chunks of the book that have no embedding yet, in reading order. Also used by
+    app.worker.backfill."""
+    rows = await session.execute(
+        select(Chunk.id, Chunk.text, Chunk.token_count)
+        .join(Chapter, Chapter.id == Chunk.chapter_id)
+        .where(Chunk.book_id == book_id, Chunk.embedding.is_(None))
+        .order_by(Chapter.position, Chunk.position)
+    )
+    return [(chunk_id, text, tokens) for chunk_id, text, tokens in rows]
+
+
+async def store_vectors(
+    session: AsyncSession, batch: list[ChunkRow], vectors: tuple[tuple[float, ...], ...]
+) -> None:
+    """Store the vectors of one batch, one per chunk in the order of the batch. The caller
+    commits."""
+    await session.execute(
+        update(Chunk),
+        [
+            {"id": chunk_id, "embedding": list(vector)}
+            for (chunk_id, _text, _tokens), vector in zip(batch, vectors, strict=True)
+        ],
+    )
+
+
+def embedding_batches(
+    chunks: list[ChunkRow], max_texts: int, max_tokens: int
+) -> list[list[ChunkRow]]:
+    """chunks split in order into the requests of the stage: each at most max_texts texts and
+    max_tokens estimated tokens together. A chunk that is over the budget by itself is still
+    sent, alone."""
+    batches: list[list[ChunkRow]] = []
+    batch: list[ChunkRow] = []
+    tokens_in_batch = 0
+    for chunk in chunks:
+        tokens = chunk[2]
+        if batch and (len(batch) == max_texts or tokens_in_batch + tokens > max_tokens):
+            batches.append(batch)
+            batch, tokens_in_batch = [], 0
+        batch.append(chunk)
+        tokens_in_batch += tokens
+    if batch:
+        batches.append(batch)
+    return batches
+
+
+async def _call_embed(
+    ctx: dict[str, Any],
+    job: Job,
+    embed_texts: EmbedTextsFn,
+    texts: list[str],
+    embedder: Embedder,
+    model: str,
+) -> tuple[tuple[float, ...], ...]:
+    """The vectors of one batch, with every failure turned into what the job should do (pipeline
+    contract 13.6). An LLMError is decided by error.retryable, not by its code: embed_texts()
+    raises LLM_REQUEST_FAILED with retryable=True for vectors that break the contract."""
+    try:
+        vectors = await embed_texts(texts, embedder=embedder, model=model, step=UsageStep.EMBED)
+        validate_embeddings(vectors, len(texts))
+    except LLMError as error:
+        _fail_on_llm_error(ctx, job, error, "embedding")
+        raise  # run_job tries the job again later; the batches stored so far stay
+    except PipelineContractViolation as error:
+        logger.exception("Job %s: the embeddings break the contract", job.id)
+        raise JobFailed(EMBEDDING_CONTRACT_VIOLATION) from error
+    except Exception as error:
+        logger.exception("Job %s: embedding failed", job.id)
+        raise JobFailed(EMBEDDING_INTERNAL_ERROR) from error
+    return vectors
+
+
 # --------------------------------------------------------------------------- chapter notes
 
 
 def _notes_progress(done: int, total: int) -> int:
     if total == 0:
         return 100
-    return PROGRESS_CHUNKED + (100 - PROGRESS_CHUNKED) * done // total
+    return PROGRESS_EMBEDDED + (100 - PROGRESS_EMBEDDED) * done // total
 
 
 async def _write_notes(ctx: dict[str, Any], session: AsyncSession, job: Job, book: Book) -> None:

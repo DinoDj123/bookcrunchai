@@ -59,6 +59,30 @@ export type Chapter = {
   has_notes: boolean;
 };
 
+/** A passage of a chapter: whole paragraphs joined with a blank line ("\n\n"). Citations point
+ *  to it by its id (chunk_id). */
+export type Chunk = {
+  id: string;
+  position: number;
+  text: string;
+  /** The PDF page the passage starts on; null for EPUB. */
+  page_start: number | null;
+};
+
+export type ChapterLink = { position: number; title: string };
+
+/** One chapter for the reader (GET /books/{id}/chapters/{position}). */
+export type ChapterText = {
+  position: number;
+  title: string;
+  kind: string;
+  word_count: number;
+  /** The neighbouring chapters; null at either end of the book. */
+  previous: ChapterLink | null;
+  next: ChapterLink | null;
+  chunks: Chunk[];
+};
+
 export type StepUsage = Usage & { step: string };
 export type UsageReport = { steps: StepUsage[]; total: Usage };
 
@@ -110,6 +134,11 @@ export function listChapters(bookId: string): Promise<{ chapters: Chapter[] }> {
   return apiFetch(`/books/${bookId}/chapters`);
 }
 
+/** 404 CHAPTER_NOT_FOUND for a position the book does not have. */
+export function getChapter(bookId: string, position: number): Promise<ChapterText> {
+  return apiFetch(`/books/${bookId}/chapters/${position}`);
+}
+
 export function getUsage(bookId: string): Promise<UsageReport> {
   return apiFetch(`/books/${bookId}/usage`);
 }
@@ -127,4 +156,10 @@ export function uploadBook(file: File): Promise<UploadResult> {
 
 export function retryBook(id: string): Promise<UploadResult> {
   return apiFetch(`/books/${id}/retry`, { method: "POST" });
+}
+
+/** Deletes an own book with its summaries, answers and file (FR-015). The API refuses a demo book
+ *  (409 DEMO_BOOK) and a book whose job is running (409 BOOK_BUSY). */
+export function deleteBook(id: string): Promise<void> {
+  return apiFetch(`/books/${id}`, { method: "DELETE" });
 }

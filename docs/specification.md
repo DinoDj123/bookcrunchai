@@ -604,7 +604,7 @@ The figures below are initial targets. They will be compared with measurements i
 
 - **Transport:** HTTPS in the deployed environment (terminated by Railway); CORS limited to the application origin.
 
-- **Abuse limits:** rate limits on login, registration, upload, summary and question endpoints. Login and registration are limited per client address (10 and 5 per minute), upload and started summary jobs per user (20 per hour each). The address is the one the proxy saw; a forwarding header sent by the client is not trusted.
+- **Abuse limits:** rate limits on login, registration, upload, summary and question endpoints. Login and registration are limited per client address (10 and 5 per minute), upload and started summary jobs per user (20 per hour each), questions per user (30 per hour; every accepted question counts, also one that fails afterwards). The address is the one the proxy saw; a forwarding header sent by the client is not trusted.
 
 - **Privacy and copyright:** uploaded books are processed only for the uploading user and are never shared; the demo library contains only public-domain books.
 
@@ -926,7 +926,7 @@ One record per model call (LLM or embeddings); the basis for token and cost repo
 
 - Long operations return 202 Accepted with a job that the client polls; cached results return 200 immediately.
 
-- Standard status codes: 200, 201, 202, 204, 400, 401, 404, 409, 413, 415, 422, 429, 500, 503.
+- Standard status codes: 200, 201, 202, 204, 400, 401, 404, 409, 413, 415, 422, 429, 500, 502, 503. 502 means the language or embedding model could not answer (questions, FR-011).
 
 - One error format for all endpoints: { "error": { "code": "BOOK_NOT_FOUND", "message": "…", "details": { } } }. Codes are stable strings the frontend can rely on.
 
@@ -1136,16 +1136,27 @@ Details of the main endpoints:
 | **Success Response** | 200 OK – the body of POST’s 200 answer. Until the summary is ready, overview and word_count are null, chapters and key_ideas are empty, and job is its latest job { id, status, stage, progress, error_code, error_message } |
 | **Error Responses**  | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND, 404 SUMMARY_NOT_FOUND, 422 VALIDATION_ERROR                                                                                                                       |
 
-| **Field**            | **Value**                                                                                                                                  |
-|----------------------|--------------------------------------------------------------------------------------------------------------------------------------------|
-| **Endpoint**         | POST /api/v1/books/{id}/questions                                                                                                          |
-| **Description**      | Ask a question about the book and receive a grounded answer.                                                                               |
-| **Auth Required**    | Yes – session cookie                                                                                                                       |
-| **Path Parameters**  | id: UUID – book ID                                                                                                                         |
-| **Query Parameters** | None                                                                                                                                       |
-| **Request Body**     | { question: string (1–500 characters), language: "en" \| "cnr" }                                                                           |
-| **Success Response** | 200 OK – { id, question, answer, answerable, citations: \[ { position, chunk_id, chapter_position, chapter_title, quote, page_start } \] } |
-| **Error Responses**  | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND, 409 BOOK_NOT_READY, 422 VALIDATION_ERROR, 429 RATE_LIMITED, 502 LLM_UNAVAILABLE                   |
+| **Field** | **Value** |
+|---|---|
+| **Endpoint** | POST /api/v1/books/{id}/questions |
+| **Description** | Ask a question about the book and receive a grounded answer (FR-011; pipeline contract 1.1, section 13). The question is embedded, the 8 nearest passages of the book are retrieved and the model answers only from them. |
+| **Auth Required** | Yes – session cookie |
+| **Path Parameters** | id: UUID – book ID |
+| **Query Parameters** | None |
+| **Request Body** | { question: string (1–500 characters after trimming), language: "en" \| "cnr" } – language is the language of the answer |
+| **Success Response** | 200 OK – { id, question, answer, answerable, citations: \[ { position, chunk_id, chapter_position, chapter_title, quote, page_start } \] }. question is the trimmed text; answer contains the markers [1], [2] … of the citations, which are ordered by position; chapter_position opens the chapter reader and chunk_id the passage in it; page_start is null for EPUB. When the book does not answer the question: answerable false, no citations, and answer says so in the selected language. The question, the answer and the citations are stored (GET below). |
+| **Error Responses** | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users; demo books can be asked about), 409 BOOK_NOT_READY (the book is not processed yet, or a passage of it has no embedding yet: such a passage could not be found, and the answer could wrongly be that the book does not answer the question), 422 VALIDATION_ERROR, 429 RATE_LIMITED (30 questions per hour per user, QUESTION_RATE_LIMIT; every accepted question counts, also one that fails afterwards, as it may already have cost something), 502 LLM_UNAVAILABLE (the embedding or language model cannot be reached now, or gave invalid answers twice; the user may ask again), 502 LLM_REQUEST_FAILED (the model refuses the request, for example a wrong key or model name; asking again will not help), 500 INTERNAL_ERROR (an answer that breaks the pipeline contract). Nothing is stored when the question fails; the cost of the calls already made stays in llm_usage (step qa). |
+
+| **Field** | **Value** |
+|---|---|
+| **Endpoint** | GET /api/v1/books/{id}/questions |
+| **Description** | Question history of the book: the questions the current user asked about it, with their answers and citations (use case “Ask a question about a book”, postcondition). |
+| **Auth Required** | Yes – session cookie |
+| **Path Parameters** | id: UUID – book ID |
+| **Query Parameters** | None |
+| **Request Body** | N/A |
+| **Success Response** | 200 OK – { questions: \[ { id, question, answer, answerable, language, created_at, citations: \[ { position, chunk_id, chapter_position, chapter_title, quote, page_start } \] } \] }. Every item is the body of POST’s answer plus language (of the answer) and created_at. The latest 100 questions, oldest first, as a conversation is read. Only the user’s own questions, also on a demo book, which many users read. An empty list before the first question, in any status of the book. |
+| **Error Responses** | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users), 422 VALIDATION_ERROR (id is not a UUID) |
 
 | **Field**            | **Value**                                                                                                   |
 |----------------------|-------------------------------------------------------------------------------------------------------------|
@@ -1365,6 +1376,7 @@ Both members are full-stack developers. Work is split into two tracks that touch
 | 1.6 | 27.11.2026 | Daris Velović | Mentors’ answers recorded (Appendix E). Open-weight models through an OpenAI-compatible API instead of the Claude API, and bge-m3 instead of Voyage AI for embeddings (1.4, FR-010, FR-013, 5.3, 5.4, 9, 10, Appendix D). Hosting on Railway (4.2, 4.5, 5.3, 5.5). Authentication, PyMuPDF licence, evaluation sample size and English interface confirmed (FR-001, 4.4, 7.3, 9). Final presentation on 14.12.2026 and feature freeze on 11.12.2026 (11.1). New and changed risks (11.3) |
 | 1.7 | 28.11.2026 | Dino Đerekerac | Proposal (Track A), to be agreed: book summary (reduce step) implemented. Input budget of 6,000 tokens, configurable, for models with an 8K context (FR-007); grouped reduce when the notes do not fit one request, word shares, validation and the soft length rule (FR-008); decisions on the grouped reduce and the summary length (Appendix D). Output of one request limited to 1,100 words and its input to the model context (8,192 by default), rules for the worker: no second validation, a skipped chapter fails, the length only warns (FR-008, Appendix D) |
 | 1.8 | 02.12.2026 | Daris Velović | Proposal (Track B), to be agreed: embeddings through OpenRouter (baai/bge-m3) with a fixed provider instead of Ollama as one more Railway service (5.5, Appendix D). Questions are outside the cost cap per book (FR-017, Appendix D) |
+| 1.9 | 04.12.2026 | Daris Velović | Proposal (Track B), to be agreed: questions API implemented. Rate limit of 30 questions per hour per user (4.2, 7.2); POST /questions described in full: 409 BOOK_NOT_READY also for a ready book with a passage without an embedding, 502 LLM_REQUEST_FAILED for a request the model refuses, 500 INTERNAL_ERROR, nothing stored on failure (7.2); response of GET /questions defined: the user’s own questions with citations, the latest 100, oldest first (7.2); 502 added to the standard status codes (7.1) |
 
 # Appendices
 

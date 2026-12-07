@@ -277,6 +277,13 @@ applied with Deploy; backups can be restored only within the same project and en
 ## Before the presentation (14.12.2026)
 
 - The demo books are processed in advance (specification 5.5), so the presentation does not
-  depend on the provider's rate limits.
+  depend on the provider's rate limits. From a shell in the `backend` service (`railway ssh`):
+  `python scripts/seed_demo.py --wait`. It adds The Prince, Meditations and Pride and Prejudice to
+  the demo library, waits until the worker has processed them, then has all four summaries of
+  each made (5 and 15 minutes, English and Montenegrin) and waits for those too. This calls the
+  model, so `LLM_*` must be set; expect roughly 0.1 USD per book. If the shell disconnects, run it
+  again: it adds nothing twice, picks up where things stand, and queues failed books and
+  summaries again (once per run). Run it again after a deployment that adds a processing stage
+  (for example embeddings), so the demo books get it too.
 - Feature freeze on 11.12.2026: after it, only fixes are merged to `main`, because every merge
   deploys.

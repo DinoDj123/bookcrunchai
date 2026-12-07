@@ -64,7 +64,12 @@ MAX_LISTED_PROBLEMS = 3
 MAX_PROBLEM_CHARS = 200
 
 # Passages farther than this from the question (cosine distance of the nearest one) are treated as
-# not answering it, without calling the model. None: off. To be calibrated on real questions.
+# not answering it, without calling the model. None: off.
+# Calibrated on 07.12.2026 (bge-m3 and gemma3:12b in Ollama, the 30 questions of
+# tests/fixtures/qa/questions.json on three books; docs/reports/week3-qa.md): the nearest passage
+# was at 0.281-0.540 for the 21 questions the books answer and at 0.433-0.639 for the 9 they do
+# not. The ranges overlap (Montenegrin questions are about 0.1 farther than English ones), so no
+# value refuses only questions the book does not answer; the model refused all 9 itself. Left off.
 MAX_RELEVANT_DISTANCE: float | None = None
 
 NOT_ANSWERED: dict[str, str] = {

@@ -242,7 +242,7 @@ def test_no_passages_means_no_answer_and_no_call(language: str, message: str) ->
 def test_passages_too_far_are_not_sent_when_the_threshold_is_set(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert qa.MAX_RELEVANT_DISTANCE is None  # off until it is calibrated
+    assert qa.MAX_RELEVANT_DISTANCE is None  # off: see the calibration in qa.py
     monkeypatch.setattr(qa, "MAX_RELEVANT_DISTANCE", 0.5)
 
     far = (passage(1, TEXT_1, distance=0.7), passage(2, TEXT_2, distance=0.8))

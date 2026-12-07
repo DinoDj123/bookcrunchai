@@ -277,8 +277,8 @@ async def answer_question(
   | `get_answer_question()` | `fake_answer_question` | `qa.answer_question` | `BOOKCRUNCH_QA` |
 
 `Embedder` (a protocol) and `EmbeddingResult` are defined in **`app/llm/base.py`**, next to
-`LLMClient`, by Track B; the contract imports them only for type hints. Until that pull request is
-merged, `fake.py` has its own `EmbeddingResult` with the same fields (marked TODO).
+`LLMClient`, by Track B; the contract imports them only for type hints (`fake.py` imports
+`EmbeddingResult` from there too).
 
 ```python
 class Embedder(Protocol):  # app/llm/base.py
@@ -390,7 +390,10 @@ At most ten problems are listed, then "… and N more".
    (`settings.llm_model_strong`).
 3. **Size of the request.** The input budget is `context_tokens − 900` (`max_tokens` of the answer,
    `MAX_ANSWER_TOKENS`) `− 300` (margin for the error of the estimate), counted with
-   `estimate_tokens()` over the whole prompt. Passages that do not fit are dropped, the least
+   `estimate_tokens()` over the whole prompt (system + user). Of it, 250 tokens
+   (`RETRY_RESERVE_TOKENS`) are kept free for the problems that the second try of rule 6 appends,
+   so the second request fits as well: the first prompt, passages included, is at most
+   `context_tokens − 1450` (6,742 tokens for 8,192). Passages that do not fit are dropped, the least
    similar first (the last by `number`), until the prompt fits; the kept passages are still
    numbered `1..m`, and every drop adds a warning ("dropped N passages to fit the context"). If
    passage 1 alone does not fit, its text is shortened to the budget (warning) instead of failing.
@@ -515,3 +518,4 @@ again (`embedding` set to `NULL`).
 |---|---|---|
 | 1.0 | 28.11.2026 | First version, from Daris Velović's draft 0.1 (25.11.2026) with the decisions of section 9; adds `NOTES_KINDS` / `needs_notes`, `budget_tokens` and the rule for invalid notes |
 | 1.1 | 02.12.2026 | Embeddings and questions (FR-010, FR-011), sections 11–14: `Passage`, `CitationDraft`, `AnswerDraft` (`Embedder` and `EmbeddingResult` in `app/llm/base.py`), `EMBED_BATCH_SIZE`, `embed_texts()` for one batch, `retrieve_passages()` with the iterative scan, `answer_question()` with `context_tokens`, `validate_embeddings()`, `validate_answer()`, their fakes and getters (`BOOKCRUNCH_EMBEDDINGS`, `BOOKCRUNCH_QA`). Nothing of 1.0 changes |
+| 1.1 | 07.12.2026 | Clarifications, no change of behaviour (Dino Đerekerac): section 12 rule 3 states the 250-token reserve for the second try that `qa.py` keeps, so the first prompt is at most `context_tokens − 1450`; section 11 no longer mentions the temporary copy of `EmbeddingResult` in `fake.py` (imported from `app/llm/base.py` since PR #55) |

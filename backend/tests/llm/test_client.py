@@ -473,6 +473,21 @@ async def test_rejected_request_is_not_retried(
     assert sleeps.delays == []
 
 
+async def test_no_endpoints_is_not_retried_by_the_llm_client(
+    session_factory: async_sessionmaker[AsyncSession], book: Book
+) -> None:
+    """Only the embedder treats OpenRouter's "No endpoints found" as temporary: it fixes one
+    provider (EMBEDDING_PROVIDER), the LLM client does not."""
+    body = {"message": "No endpoints found for some/model.", "code": 404}
+    sdk = FakeSdk([status_error(404, body=body), completion()])
+
+    with pytest.raises(LLMError) as raised:
+        await complete(make_client(sdk, session_factory, book))
+
+    assert raised.value.retryable is False
+    assert len(sdk.requests) == 1
+
+
 async def test_rate_limit_waits_as_long_as_the_api_asks_up_to_a_cap(
     session_factory: async_sessionmaker[AsyncSession], book: Book
 ) -> None:

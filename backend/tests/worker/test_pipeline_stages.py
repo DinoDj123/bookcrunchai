@@ -1,6 +1,7 @@
 """process_book after parsing: chunking and chapter notes, how a retried job continues, and how LLM
-failures are mapped. Uses the fakes of app.pipeline and the fake parser, and FakeLLMClient where
-the real chunker and notes are tried; never a real model. Needs TEST_DATABASE_URL (see
+failures are mapped. The embedding stage between the two has its own file
+(test_embedding_stage.py). Uses the fakes of app.pipeline and the fake parser, and FakeLLMClient
+where the real chunker and notes are tried; never a real model. Needs TEST_DATABASE_URL (see
 tests/conftest.py)."""
 
 import asyncio
@@ -22,7 +23,7 @@ from app.worker.jobs import GENERIC_ERROR_MESSAGE, MAX_TRIES
 from app.worker.tasks import (
     COST_LIMIT_MESSAGE,
     LLM_UNAVAILABLE_MESSAGE,
-    PROGRESS_CHUNKED,
+    PROGRESS_EMBEDDED,
     _notes_progress,
     process_book,
 )
@@ -88,7 +89,6 @@ async def test_chunks_are_stored_for_every_chapter(
         assert all(chunk.book_id == book.id for chunk in chunks)
         assert all(chunk.token_count > 0 for chunk in chunks)
         assert all(chunk.page_start is None for chunk in chunks)  # EPUB
-        assert all(chunk.embedding is None for chunk in chunks)  # week 3
 
 
 async def test_pdf_chunks_have_pages(
@@ -181,9 +181,9 @@ async def test_notes_budget_comes_from_the_settings(
     assert budgets == {3000}
 
 
-def test_progress_fills_after_chunking() -> None:
-    assert _notes_progress(0, 4) == PROGRESS_CHUNKED
-    assert _notes_progress(2, 4) == 60
+def test_progress_fills_after_embedding() -> None:
+    assert _notes_progress(0, 4) == PROGRESS_EMBEDDED
+    assert _notes_progress(2, 4) == 65
     assert _notes_progress(4, 4) == 100
     assert _notes_progress(0, 0) == 100
 

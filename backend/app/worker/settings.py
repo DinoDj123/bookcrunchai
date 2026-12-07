@@ -2,8 +2,8 @@
 
 The API enqueues a job ID in Redis (app.worker.queue); the worker reads the job's input from
 PostgreSQL and writes progress and results back there (specification section 5.4). Two tasks:
-process_book (parse, chunk, chapter notes) and generate_summary (one book summary). Two more run
-on a schedule: fail_stale_jobs, and backup_database once a day (app.worker.backup).
+process_book (parse, chunk, embed, chapter notes) and generate_summary (one book summary). Two
+more run on a schedule: fail_stale_jobs, and backup_database once a day (app.worker.backup).
 """
 
 from datetime import UTC

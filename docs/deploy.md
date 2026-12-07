@@ -147,6 +147,22 @@ curl -i https://<name>.up.railway.app/api/v1/health      # 200 {"status":"ok"}
 
 Then open the address in a browser, register and upload a small EPUB.
 
+**Once, after the embedding stage is deployed** (and again after a change of `EMBEDDING_MODEL`):
+the books that are already `ready` have no embeddings, so questions about them would find no
+passage. Set `EMBEDDING_MODEL` and `EMBEDDING_PROVIDER` first, then from a shell in the `backend`
+service (`railway ssh`):
+
+```bash
+python scripts/llm_smoke.py embedding      # 1024 dimensions, the fixed provider
+python scripts/embed_existing_books.py     # embeds every ready book that has no embeddings
+```
+
+The script embeds those books itself and prints each one (about 0.002 USD for the largest test
+book); nothing is parsed again and no notes are written again. No book changes its status: a book
+whose embedding fails stays `ready` with its summaries, is listed at the end with the reason, and
+the script ends with exit code 1. Questions about it are refused until it has every vector; run
+the script again to continue.
+
 ## If something goes wrong
 
 Each service has its logs in the dashboard (Deployments → View logs). The `backend` logs show the

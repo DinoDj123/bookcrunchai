@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -14,8 +15,9 @@ const KIND_LABEL: Record<string, string> = {
   back_matter: "Back matter",
 };
 
-/** The table of contents (FR-005). Every chapter has the id `chapter-<position>`, so
- *  /books/<id>#chapter-3 leads to the third entry (see lib/chapter-anchor.ts). */
+/** The table of contents (FR-005). Every entry opens its chapter in the reader. Every chapter has
+ *  the id `chapter-<position>`, so /books/<id>#chapter-3 leads to the third entry: the reader's
+ *  back link returns there (see lib/chapter-anchor.ts). */
 export function ContentsTab({ bookId }: { bookId: string }) {
   const [chapters, setChapters] = useState<Chapter[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,10 +75,13 @@ export function ContentsTab({ bookId }: { bookId: string }) {
               anchor === id && "bg-surface",
             )}
           >
-            <span className="min-w-0 text-base break-words">
+            <Link
+              href={`/books/${bookId}/chapters/${chapter.position}`}
+              className="min-w-0 text-base break-words hover:underline hover:underline-offset-4"
+            >
               <span className="text-muted-foreground mr-2 tabular-nums">{chapter.position}.</span>
-              {chapter.title}
-            </span>
+              <span className="text-primary">{chapter.title}</span>
+            </Link>
             <span className="text-muted-foreground text-sm">
               {KIND_LABEL[chapter.kind] && `${KIND_LABEL[chapter.kind]} · `}
               {chapter.word_count.toLocaleString("en")} words

@@ -28,7 +28,13 @@ from app.pipeline.contract import (
     validate_answer,
 )
 from app.pipeline.prompts import load_prompt
-from app.pipeline.qa import MAX_ANSWER_TOKENS, NOT_ANSWERED, answer_question, find_quote
+from app.pipeline.qa import (
+    MAX_ANSWER_TOKENS,
+    NOT_ANSWERED,
+    answer_question,
+    find_quote,
+    find_verbatim_part,
+)
 
 MODEL = "test-model"
 BOOKS = Path(__file__).parent.parent / "fixtures" / "books"
@@ -166,6 +172,87 @@ def test_an_invented_quote_removes_its_statement() -> None:
     assert len(draft.citations) == 1
     assert any("removed statement 2 without a verified quote" in w for w in draft.warnings)
     assert any("is not in the passages" in w for w in draft.warnings)
+
+
+FOX = (
+    "The lion cannot defend himself against snares and the fox cannot defend himself against "
+    "wolves. Those who rely simply on the lion do not understand what they are about. Therefore, "
+    "it is necessary to be a fox to discover the snares and a lion to terrify the wolves."
+)
+
+
+def test_one_changed_word_keeps_the_longer_verbatim_part() -> None:
+    # 14 words; "idea" is "thought" in the passage: 9 words before it, 4 after.
+    quote = "A prince ought to have no other aim or idea than war and its"
+    llm = FakeLLMClient([reply(("A prince should think only of war.", [(1, quote)]))])
+    draft = ask(llm)
+    assert draft.answerable
+    assert draft.answer == "A prince should think only of war [1]."
+    assert draft.citations[0].chunk_id == PASSAGES[0].chunk_id
+    assert draft.citations[0].quote == "A prince ought to have no other aim or"
+    assert any(
+        "statement 1: quote shortened to its verbatim part, 9 of 14 words, in passage 1" in w
+        for w in draft.warnings
+    )
+    assert not any("is not in the passages" in w for w in draft.warnings)
+
+
+def test_two_joined_sentences_keep_the_longer_one() -> None:
+    # 11 words from the third sentence and 7 from the first: the 11 are kept.
+    quote = (
+        "it is necessary to be a fox to discover the snares; "
+        "the fox cannot defend himself against wolves"
+    )
+    llm = FakeLLMClient([reply(("A prince must be a fox.", [(1, quote)]))])
+    draft = ask(llm, (passage(1, FOX),))
+    assert draft.citations[0].quote == "it is necessary to be a fox to discover the snares"
+    assert any("quote shortened to its verbatim part, 11 of 18 words" in w for w in draft.warnings)
+
+
+def test_a_verbatim_part_in_another_passage_is_accepted_for_that_passage() -> None:
+    quote = "it is much safer to be feared than loved by all the people"
+    llm = FakeLLMClient([reply(("Fear is safer.", [(1, quote)]))])
+    draft = ask(llm)
+    assert draft.citations[0].chunk_id == PASSAGES[1].chunk_id
+    assert draft.citations[0].quote == "It is much safer to be feared than loved"
+    assert any("in passage 2 (given for passage 1)" in w for w in draft.warnings)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        # The longest verbatim part has 4 words ("this is the sole").
+        "this is the sole duty that belongs to a ruler",
+        # 7 verbatim words ("it is necessary to be a fox"), but the quote has 17.
+        "it is necessary to be a fox in every season of the year and in every land",
+    ],
+)
+def test_a_verbatim_part_too_short_removes_the_statement(quote: str) -> None:
+    passages = (passage(1, TEXT_1), passage(2, FOX))
+    llm = FakeLLMClient([reply(("Invented.", [(1, quote)]))])
+    draft = ask(llm, passages)
+    assert not draft.answerable
+    assert draft.citations == ()
+    assert any("is not in the passages" in w for w in draft.warnings)
+    assert any("removed statement 1 without a verified quote" in w for w in draft.warnings)
+
+
+def test_a_verbatim_part_starts_and_ends_at_words_of_the_passage() -> None:
+    text = "The hearts of the people are the best fortress of a prince."
+    # "earts" is a whole word of the quote but only a piece of "hearts" in the passage.
+    assert find_verbatim_part("earts of the people are the best fortress", text) == (
+        "of the people are the best fortress"
+    )
+    # A dash the passage does not have breaks the run; the 5 words before it are too few.
+    assert find_verbatim_part("The HEARTS of the people — are the best fortress", text) is None
+
+
+def test_a_verbatim_part_keeps_the_passage_s_typography() -> None:
+    text = "He said that ‘the people are the best fortress’ of every prince—and he was right."
+    quote = "he said that 'the people are the best fortress' of every prince and he was wrong"
+    assert find_verbatim_part(quote, text) == (
+        "He said that ‘the people are the best fortress’ of every prince"
+    )
 
 
 def test_a_statement_keeps_its_verified_quotes_and_loses_the_invented_one() -> None:

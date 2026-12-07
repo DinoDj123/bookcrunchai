@@ -21,14 +21,20 @@ Steps:
      runs of whitespace and the typographic form of quotes, dashes and ellipses, but the stored
      quote is the passage's own text (with whitespace collapsed), so it passes rule 5 of
      validate_answer(). A quote found in another passage of the prompt is accepted for that
-     passage, with a warning. A statement without a verified quote is removed (warning); if none
-     is left, the book does not answer the question.
+     passage, with a warning. A quote found in no passage as it is (the model changed a word, left
+     words out or joined two sentences) is shortened to its longest unbroken run of whole words
+     that is in a passage (the cited one first), if that run has at least MIN_PART_WORDS words and
+     half of the quote's words; the stored quote is again the passage's own text, so the rule of
+     validate_answer() still holds (warning "quote shortened to its verbatim part"). A statement
+     without a verified quote is removed (warning); if none is left, the book does not answer the
+     question.
   5. Citations are numbered 1..n in the order of first use (the same chunk and quote share a
      number); the markers [n] go at the end of their statement, before its final punctuation.
 """
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -106,6 +112,12 @@ _PLAIN_FORMS: dict[str, str] = {
 # Stripped from the ends of a quote that is not found as it is: models like to wrap a quote in
 # quotation marks or end it with an ellipsis.
 _QUOTE_WRAPPING = " \"'.,;:"
+
+# A quote that is not in the passages as it is (one word changed, words left out, two sentences
+# joined) is replaced by its longest unbroken run of whole words that is, if that run has at least
+# MIN_PART_WORDS words and at least MIN_PART_SHARE of the quote's words (find_verbatim_part()).
+MIN_PART_WORDS = 6
+MIN_PART_SHARE = 0.5
 
 _SPACE_BEFORE_PUNCTUATION = re.compile(r"\s+([.,;:!?])")
 _FINAL_PUNCTUATION = ".!?…"
@@ -361,6 +373,62 @@ def find_quote(quote: str, text: str) -> str | None:
     return None
 
 
+def _is_word(token: str) -> bool:
+    return any(char.isalnum() for char in token)
+
+
+def _part_candidates(quote: str) -> tuple[list[tuple[int, str]], int]:
+    """The runs of whole words of quote that are long enough to be accepted, longest first (then
+    from the start), each as (words, comparable form); and the number of words of quote. A word is
+    a whitespace-separated token with a letter or digit; a run starts and ends with a word."""
+    tokens = collapse_spaces(quote).split(" ")
+    words = sum(_is_word(token) for token in tokens)
+    needed = max(MIN_PART_WORDS, math.ceil(words * MIN_PART_SHARE))
+    before = [0]  # before[i]: words among tokens[:i]
+    for token in tokens:
+        before.append(before[-1] + _is_word(token))
+    runs = [
+        (before[end] - before[start], start, end)
+        for start in range(len(tokens))
+        if _is_word(tokens[start])
+        for end in range(start + 1, len(tokens) + 1)
+        if _is_word(tokens[end - 1]) and before[end] - before[start] >= needed
+    ]
+    runs.sort(key=lambda run: (-run[0], run[1]))
+    candidates = [
+        (count, _comparable(" ".join(tokens[start:end]))[0].strip(_QUOTE_WRAPPING))
+        for count, start, end in runs
+    ]
+    return [(count, form) for count, form in candidates if form], words
+
+
+def _search_part(candidates: list[tuple[int, str]], text: str) -> tuple[str, int] | None:
+    """The first candidate that is in text at word boundaries: the part of text (whitespace
+    collapsed) and its words."""
+    text = collapse_spaces(text)
+    target, starts, ends = _comparable(text)
+    for count, form in candidates:
+        at = target.find(form)
+        while at != -1:
+            after = at + len(form)
+            if (at == 0 or not target[at - 1].isalnum()) and (
+                after == len(target) or not target[after].isalnum()
+            ):
+                return text[starts[at] : ends[after - 1]], count
+            at = target.find(form, at + 1)
+    return None
+
+
+def find_verbatim_part(quote: str, text: str) -> str | None:
+    """The longest unbroken run of whole words of quote that is in text, compared as in
+    find_quote() and at word boundaries, as the part of text it is; None unless the run has at
+    least MIN_PART_WORDS words and at least MIN_PART_SHARE of the words of quote. For a quote the
+    model did not copy exactly; find_quote() comes first."""
+    candidates, _ = _part_candidates(quote)
+    found = _search_part(candidates, text)
+    return found[0] if found else None
+
+
 @dataclass(frozen=True, slots=True)
 class _Verified:
     chunk_id: UUID
@@ -370,21 +438,31 @@ class _Verified:
 def _verify(
     statement_number: int, citation: _CitationOut, in_prompt: list[_InPrompt], warnings: list[str]
 ) -> _Verified | None:
-    """The citation's quote in its passage, or else in another passage of the prompt."""
+    """The citation's quote in its passage, or else in another passage of the prompt; if it is in
+    none of them as it is, its verbatim part (find_verbatim_part()) in the same order."""
     by_number = {item.number: item for item in in_prompt}
     preview = citation.quote[:60]
     cited = by_number.get(citation.passage)
     if cited is not None and (found := find_quote(citation.quote, cited.text)) is not None:
         return _Verified(cited.passage.chunk_id, found)
-    for item in in_prompt:
-        if item is cited:
-            continue
+    others = [item for item in in_prompt if item is not cited]
+    for item in others:
         if (found := find_quote(citation.quote, item.text)) is not None:
             warnings.append(
                 f"statement {statement_number}: the quote given for passage {citation.passage} "
                 f"was found in passage {item.number}: {preview!r}"
             )
             return _Verified(item.passage.chunk_id, found)
+
+    candidates, words = _part_candidates(citation.quote)
+    for item in [cited, *others] if cited is not None else others:
+        if (part := _search_part(candidates, item.text)) is not None:
+            warnings.append(
+                f"statement {statement_number}: quote shortened to its verbatim part, {part[1]} "
+                f"of {words} words, in passage {item.number} (given for passage "
+                f"{citation.passage}): {preview!r}"
+            )
+            return _Verified(item.passage.chunk_id, part[0])
     warnings.append(
         f"statement {statement_number}: the quote given for passage {citation.passage} is not "
         f"in the passages: {preview!r}"

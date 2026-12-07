@@ -400,8 +400,12 @@ At most ten problems are listed, then "… and N more".
    Only passages that were in the prompt can be cited.
 4. **Verified citations.** The model returns its statements with the number of the passage and a
    short verbatim quote for each. Every quote is checked against its passage as in rules 4–5 of
-   `validate_answer`. A statement without a verified quote is removed, with a warning (TC-016). If
-   nothing verified remains, the answer is `answerable=False`.
+   `validate_answer`. A quote that is not found even after the normalisation is shortened to its
+   longest unbroken verbatim run of whole words, if that run has at least 6 words and at least
+   half of the words of the quote, with a warning ("quote shortened to its verbatim part"); the
+   stored quote is the original excerpt of the chunk. A statement without a verified quote is
+   removed, with a warning (TC-016). If nothing verified remains, the answer is
+   `answerable=False`.
 5. **Nothing relevant.** No passages, or the model says the passages do not answer the question:
    `answerable=False`, no citations, a short message in `language` ("The book does not appear to
    answer this question."), nothing invented. With no passages, the model is not called.
@@ -519,3 +523,4 @@ again (`embedding` set to `NULL`).
 | 1.0 | 28.11.2026 | First version, from Daris Velović's draft 0.1 (25.11.2026) with the decisions of section 9; adds `NOTES_KINDS` / `needs_notes`, `budget_tokens` and the rule for invalid notes |
 | 1.1 | 02.12.2026 | Embeddings and questions (FR-010, FR-011), sections 11–14: `Passage`, `CitationDraft`, `AnswerDraft` (`Embedder` and `EmbeddingResult` in `app/llm/base.py`), `EMBED_BATCH_SIZE`, `embed_texts()` for one batch, `retrieve_passages()` with the iterative scan, `answer_question()` with `context_tokens`, `validate_embeddings()`, `validate_answer()`, their fakes and getters (`BOOKCRUNCH_EMBEDDINGS`, `BOOKCRUNCH_QA`). Nothing of 1.0 changes |
 | 1.1 | 07.12.2026 | Clarifications, no change of behaviour (Dino Đerekerac): section 12 rule 3 states the 250-token reserve for the second try that `qa.py` keeps, so the first prompt is at most `context_tokens − 1450`; section 11 no longer mentions the temporary copy of `EmbeddingResult` in `fake.py` (imported from `app/llm/base.py` since PR #55) |
+| 1.1 | 07.12.2026 | Clarification (Dino Đerekerac): section 12 rule 4 states that a quote not found even after the normalisation is shortened to its longest unbroken verbatim run of whole words (at least 6 words and half of the quote), with a warning, and that the original excerpt of the chunk is stored. `contract.py` and `validate_answer()` do not change |

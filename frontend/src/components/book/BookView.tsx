@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { AskTab } from "@/components/ask/AskTab";
 import { ContentsTab } from "@/components/book/ContentsTab";
 import { CostTab } from "@/components/book/CostTab";
+import { DeleteBook } from "@/components/book/DeleteBook";
 import { ProcessingStatus } from "@/components/book/ProcessingStatus";
 import { StatusBadge } from "@/components/book/StatusBadge";
 import { SummaryTab } from "@/components/summary/SummaryTab";
@@ -178,6 +179,10 @@ export function BookView() {
           {book.chapter_count > 0 && <span>{book.chapter_count} chapters</span>}
           {book.is_demo && <span>Demo book</span>}
         </p>
+        {/* Demo books are read-only for everyone (FR-015). */}
+        {!book.is_demo && (
+          <DeleteBook bookId={book.id} title={book.title} busy={job?.status === "running"} />
+        )}
       </header>
 
       <ProcessingStatus book={book} job={job} retrying={retrying} onRetry={retry} />

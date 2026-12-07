@@ -271,6 +271,56 @@ async def test_an_answer_without_vectors_is_asked_for_again(
     assert sleeps.delays == [2]
 
 
+# OpenRouter's answer when its routing leaves no provider (measured 04.12.2026), as the SDK keeps
+# it: the "error" object of the JSON.
+NO_ENDPOINTS_BODY = {
+    "message": "No endpoints found for baai/bge-m3.",
+    "code": 404,
+    "metadata": {"routing_funnel": [{"step": "Initial Endpoints", "endpoint_count": 2}]},
+}
+
+
+async def test_no_endpoints_from_the_router_is_retried(
+    session_factory: async_sessionmaker[AsyncSession], book: Book
+) -> None:
+    """The fixed provider may be down for a moment; that must not fail a book at once."""
+    sdk = FakeSdk([status_error(404, body=NO_ENDPOINTS_BODY), embeddings(VECTORS)])
+    sleeps = Sleeps()
+
+    result = await embed(make_embedder(sdk, session_factory, book, sleep=sleeps))
+
+    assert len(result.vectors) == 2
+    assert sleeps.delays == [2]
+
+
+async def test_no_endpoints_every_time_ends_as_unavailable_not_as_rejected(
+    session_factory: async_sessionmaker[AsyncSession], book: Book
+) -> None:
+    sdk = FakeSdk([status_error(404, body=NO_ENDPOINTS_BODY)] * 3)
+
+    with pytest.raises(LLMError) as raised:
+        await embed(make_embedder(sdk, session_factory, book))
+
+    assert raised.value.code == LLMErrorCode.LLM_UNAVAILABLE
+    assert raised.value.retryable is True
+    assert len(sdk.requests) == 3
+
+
+@pytest.mark.parametrize(
+    "body", [None, {"message": "Model baai/bge-m4 not found", "code": 404}, "No endpoints found"]
+)
+async def test_any_other_404_is_not_retried(
+    session_factory: async_sessionmaker[AsyncSession], book: Book, body: object
+) -> None:
+    sdk = FakeSdk([status_error(404, body=body), embeddings(VECTORS)])
+
+    with pytest.raises(LLMError) as raised:
+        await embed(make_embedder(sdk, session_factory, book))
+
+    assert (raised.value.code, raised.value.retryable) == (LLMErrorCode.LLM_REQUEST_FAILED, False)
+    assert len(sdk.requests) == 1
+
+
 @pytest.mark.parametrize("status", [400, 401, 404])
 async def test_rejected_request_is_not_retried(
     session_factory: async_sessionmaker[AsyncSession], book: Book, status: int

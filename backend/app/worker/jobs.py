@@ -13,7 +13,9 @@ What run_job does with the job (specification 4.5, Appendix C "Job retries"):
 - The handler raises JobFailed(code, message): the job fails at once with that code. For failures
   that would happen again the same way (a file that cannot be parsed, the cost limit).
 - The handler raises anything else (database, network): ARQ runs the job again, MAX_TRIES tries in
-  all; after the last one the job fails with INTERNAL_ERROR.
+  all; after the last one the job fails with INTERNAL_ERROR. The next try comes after 5 s, then
+  10 s; after an LLMError (the model or embedding service is unavailable or over its limit) after
+  30 s, then 60 s.
 - The worker died during earlier tries: WorkerSettings allows one try more than MAX_TRIES, and
   that try only marks the job failed.
 
@@ -32,8 +34,17 @@ from arq import Retry
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Job, JobStatus
+from app.llm.base import LLMError
 
 MAX_TRIES = 3
+# The wait before the next try, multiplied by the number of the try that failed: 5 s, then 10 s.
+RETRY_DELAY_SECONDS = 5
+# The same after an LLMError: 30 s, then 60 s. Providers count their limits per minute and an
+# overload lasts about as long, while the LLM client gives a call up after 6 s. With 5 s and 10 s
+# all three tries were over within a minute, before the limit freed up (issue #33); now the last
+# try starts a full minute after the one before it. The job stays "running" while it waits; 60 s
+# is within the 120 s that fail_stale_jobs allows a job past its time limit (STALE_AFTER_SECONDS).
+LLM_RETRY_DELAY_SECONDS = 30
 
 # Shown for failures the user can do nothing about; the real error goes to the log.
 GENERIC_ERROR_MESSAGE = "Something went wrong while processing this book. Please try again."
@@ -104,8 +115,10 @@ async def run_job(
     except Exception as error:
         logger.exception("Job %s: try %s of %s failed", job_id, job_try, MAX_TRIES)
         if job_try < MAX_TRIES:
-            # The job keeps its current status; ARQ runs it again after the delay.
-            raise Retry(defer=5 * job_try) from error
+            # The job keeps its current status; ARQ runs it again after the delay. An LLMError
+            # that gets here is one worth another try: the tasks turn the others into JobFailed.
+            delay = LLM_RETRY_DELAY_SECONDS if isinstance(error, LLMError) else RETRY_DELAY_SECONDS
+            raise Retry(defer=delay * job_try) from error
         await _fail_in_new_session(ctx, job_id, on_failure)
 
 

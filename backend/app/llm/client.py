@@ -110,6 +110,11 @@ class OpenAICompatibleClient:
                 retryable=False,
             )
 
+    def _rejection_is_temporary(self, error: openai.APIStatusError) -> bool:
+        """Whether a 4xx answer (other than 429) may go away when the request is sent again.
+        Normally not; a client for a server that reports an outage with a 4xx overrides this."""
+        return False
+
     async def _call_with_retries(
         self, send: Callable[[], Awaitable[Any]], broken_off: Callable[[Any], bool]
     ) -> Any:
@@ -127,7 +132,7 @@ class OpenAICompatibleClient:
                 failure = error
                 retry_after = _retry_after_seconds(error)
             except openai.APIStatusError as error:
-                if error.status_code < 500:
+                if error.status_code < 500 and not self._rejection_is_temporary(error):
                     # Bad key, unknown model, request too large: the same request fails again.
                     raise LLMError(
                         LLMErrorCode.LLM_REQUEST_FAILED,

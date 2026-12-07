@@ -48,6 +48,10 @@ docker compose run --rm api alembic upgrade head
 
 Stop with `docker compose down` (add `-v` to delete the database and uploaded files).
 
+To fill the demo library (FR-015) with the three public-domain test books and all their summaries:
+`docker compose exec api python scripts/seed_demo.py --wait`. The worker processes them with the
+configured models, so this takes a while and calls the LLM; running it again is safe.
+
 ## Develop without rebuilding images
 
 Run only PostgreSQL and Redis in Docker and the rest on your machine with hot reload:
@@ -149,6 +153,7 @@ All under `/api/v1`; the full reference is the OpenAPI page at `/api/v1/docs`.
 | `POST /auth/logout`, `GET /auth/me` | End the session; current user |
 | `POST /books` | Upload an EPUB or PDF (multipart field `file`, at most 50 MB): 202 with the book and its job, or 200 with the existing book if this user already uploaded the same file |
 | `POST /books/{id}/retry` | Process a failed book again: 202 with the book and its job, 409 `BOOK_NOT_FAILED` for a book that is being processed or is ready, 503 `QUEUE_UNAVAILABLE` if it cannot be queued now (the book stays `failed`) |
+| `DELETE /books/{id}` | Delete an own book with everything made from it (chapters, chunks, summaries, questions, jobs, usage rows) and its file: 204. 404 `BOOK_NOT_FOUND` for another user's book, 409 `DEMO_BOOK` for a demo book, 409 `BOOK_BUSY` while one of its jobs is running (processing or a summary); a job that only waits in the queue is deleted with the book and skipped by the worker |
 | `GET /books` | The library: own books and demo books, newest first (`is_demo` tells them apart) |
 | `GET /books/{id}` | One book with `chapter_count`, `active_job` (the processing job to poll, or null; summary jobs are not included), `error_message` of a failed book and usage totals |
 | `GET /books/{id}/chapters` | Table of contents: `position`, `title`, `kind`, `word_count`, `has_notes` |
@@ -319,7 +324,9 @@ one service only), plus PostgreSQL with pgvector and Redis. Every merge to `main
 setup, the variables, troubleshooting and backups are in [docs/deploy.md](docs/deploy.md). The
 worker dumps the database to the storage volume every day and keeps the newest 7 dumps
 (`backend/app/worker/backup.py`, specification 4.5), because Railway's volume backups are not in
-the plan the demo runs on. Not deployed yet.
+the plan the demo runs on. Deployed since 01.12.2026 at
+<https://proxy-production-43ff3358.up.railway.app>; what has and has not been checked there is at
+the top of the guide.
 
 ## Design decisions
 
@@ -338,6 +345,14 @@ the plan the demo runs on. Not deployed yet.
   would have to stay reachable from the internet) and one more Railway service uploading to an
   S3 bucket (one more account to pay for). The dumps do not survive the loss of the Railway
   project; a manual copy before the feature freeze covers that (docs/deploy.md).
+- **Demo books come from a script, not from an admin account** (`backend/scripts/seed_demo.py`,
+  `app/worker/demo_seed.py`). They belong to a seed user `demo@bookcrunch.invalid` with a random
+  password that is never shown; registration refuses the reserved `.invalid` domain, so nobody
+  can log in as it, and the API lets nobody retry or delete a demo book. The script stores the
+  books and queues the same jobs as an upload and a summary request, so demo books go through the
+  same pipeline, checks and cost limit as any other book; it is idempotent and retries failures
+  when run again. Rejected: an admin role in the API (a new permission model for one task) and
+  loading prepared rows from a database dump (they would not match the current pipeline).
 - **Data model in one module** (`backend/app/db/models.py`), one class per table of specification
   section 6.2. Allowed values (statuses, lengths, languages) are Python `StrEnum`s and VARCHAR
   columns with CHECK constraints, not PostgreSQL ENUM types, so adding a value does not need
@@ -415,6 +430,15 @@ the plan the demo runs on. Not deployed yet.
   between saving and enqueuing.
 - **Migrations are checked in CI.** `tests/db` applies all migrations to an empty database, runs
   `alembic check` (fails if a model changed without a migration) and checks the constraints.
+- **Books processed before chunking and chapter notes existed (issue #32).** Until 28.11.2026
+  `process_book` only parsed a book and marked it `ready`. Such a book could not get a summary
+  (`NO_CHAPTER_NOTES`) and could not be processed again, because a retry takes only a failed
+  book. Migration `0003` marks every `ready` book without chunks, or with a chapter that should
+  have notes and has none, as `failed` with `BOOK_NEEDS_REPROCESSING`; the book page then shows
+  why and offers Retry, which does what is missing. Only databases from week 1 have such books;
+  the deployed one does not. Rejected: a retry that also takes a `ready` book, with a 409 for
+  its summary and a button on the Summary tab (new API and UI for books that no version of the
+  application makes any more); only deleting old databases (the dead end stays in the code).
 
 ## Known limitations
 
@@ -423,9 +447,16 @@ Written as features land.
 - The rate limit windows are fixed, so a client can send up to twice the limit around the moment
   a window ends. Uploads sent at the same moment can also go over the upload limit by a few,
   because the limit is checked before the upload and counted after it.
-- With a free LLM provider a book can fail within a minute with "The AI service is not available
-  at the moment": a call is tried 3 times within 6 seconds and a job 3 times within about 15
-  seconds, while a provider's limit or overload often lasts longer. Notes that are already written
-  are kept, so pressing Retry continues with the remaining chapters (issue #33).
+- When the LLM provider is over its limit or overloaded, a call is tried 3 times within 6 seconds
+  and the job 3 times, 30 s and then 60 s apart (`LLM_RETRY_DELAY_SECONDS` in
+  `backend/app/worker/jobs.py`), so the last try starts a full minute after the one before it and
+  a per-minute limit has freed up by then. With 5 s and 10 s, as for other errors, a book failed
+  within a minute (issue #33). While the job waits, the book page shows its stage and the progress
+  stands still. A provider that stays unavailable for about two minutes still fails the book with
+  "The AI service is not available at the moment"; notes that are already written are kept, so
+  pressing Retry continues with the remaining chapters. Not done: throttling the requests to a
+  configured limit of the provider (specification 11.3), which helps only where the limit is
+  known and low (a free tier), and keeping the finished parts of a summary between the tries of
+  its job: a summary starts from the beginning on every try.
 - The question history returns the latest 100 questions of a book, without paging. An answer is
   not streamed: the user waits for the whole answer (specification 4.1: under 15 seconds).

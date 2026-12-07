@@ -1,10 +1,13 @@
-"""What the rest of the application sees of the LLM: one call, its result and one error type.
+"""What the rest of the application sees of the models: a call to the LLM, a call to the embedding
+model, their results and one error type.
 
-The pipeline (chapter notes, summaries, questions) depends only on this file. The real client is
-app.llm.client.OpenAICompatibleLLMClient, built by app.llm.factory.make_llm_client(); tests use
-app.llm.fake.FakeLLMClient.
+The pipeline (chapter notes, summaries, embeddings, questions) depends only on this file. The real
+clients are app.llm.client.OpenAICompatibleLLMClient and app.llm.embedder.OpenAICompatibleEmbedder,
+built by make_llm_client() and make_embedder() of app.llm.factory; tests use
+app.llm.fake.FakeLLMClient and the FakeEmbedder of app.pipeline.fake.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
@@ -24,7 +27,7 @@ class LLMErrorCode(StrEnum):
 
 
 class LLMError(Exception):
-    """The only exception an LLMClient raises for a failed call.
+    """The only exception an LLMClient or an Embedder raises for a failed call.
 
     retryable tells the worker what to do: True means running the job again later may work,
     False means it will fail the same way and the job should fail now.
@@ -56,5 +59,24 @@ class LLMClient(Protocol):
 
         step says what the call is for and is stored with its cost (llm_usage.step).
         Raises LLMError and nothing else for a failed call.
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class EmbeddingResult:
+    vectors: tuple[tuple[float, ...], ...]  # one per text, in the order of the texts
+    model: str
+    input_tokens: int
+    cost_usd: Decimal
+
+
+class Embedder(Protocol):
+    async def embed(self, *, step: UsageStep, model: str, texts: Sequence[str]) -> EmbeddingResult:
+        """Send the texts to the embedding model in one request, return one vector per text in the
+        same order (FR-010).
+
+        step is stored with the cost of the call, like for the LLM: embed for the chunks of a
+        book, qa for a question. Raises LLMError and nothing else for a failed call.
         """
         ...

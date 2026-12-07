@@ -65,6 +65,16 @@ class Settings(BaseSettings):
     # (at most NOTES_BUDGET_TOKENS) and the longest answer it may get both fit into it.
     llm_context_tokens: int = 8192
 
+    # The embedding model (FR-010), served by the same server and key as the LLM. The default is
+    # the name Ollama knows BAAI bge-m3 by; through OpenRouter it is baai/bge-m3. It needs a price
+    # in config/prices.json too. Vectors of different models cannot be compared: after changing
+    # the model, the books embedded before must be embedded again.
+    embedding_model: str = "bge-m3"
+    # OpenRouter only: the one provider that serves the embedding model (for example DeepInfra),
+    # so the chunks of a book and the questions about it get their vectors from the same server
+    # (app.llm.embedder). Empty: the server decides; Ollama has no providers.
+    embedding_provider: str | None = None
+
     # Rate limits (section 4.2, app.api.rate_limit): login attempts per client address per minute,
     # uploads per user per hour.
     login_rate_limit: int = 10
@@ -80,6 +90,12 @@ class Settings(BaseSettings):
     def empty_llm_base_url_means_the_default(cls, value: object) -> object:
         """.env.example leaves LLM_BASE_URL empty: then Ollama on this machine is used."""
         return value or DEFAULT_LLM_BASE_URL
+
+    @field_validator("embedding_provider", mode="before")
+    @classmethod
+    def empty_embedding_provider_means_none(cls, value: object) -> object:
+        """.env.example leaves EMBEDDING_PROVIDER empty."""
+        return value or None
 
     @property
     def is_local(self) -> bool:

@@ -120,6 +120,29 @@ export TEST_DATABASE_URL=postgresql+asyncpg://bookcrunch:bookcrunch@localhost:54
 pytest
 ```
 
+### End-to-end test
+
+One Playwright test (`frontend/e2e/happy-path.spec.ts`) walks the happy path in Chromium: register,
+log out, log in, upload *Pride and Prejudice*, wait until it is processed, generate the 5-minute
+summary, ask a question, open its citation in the chapter reader and see the quote marked.
+
+```bash
+# frontend/
+npx playwright install chromium   # once
+npm run e2e:up                    # build, migrate and start the e2e stack on http://localhost:8099
+npm run e2e                       # the test
+npm run e2e:down                  # remove the stack and its volumes
+```
+
+The e2e stack is `docker-compose.yml` with the override `docker-compose.e2e.yml`: the same images
+behind the same proxy, under its own project name (`bookcrunch-e2e-test`), so it runs beside the
+development stack and never touches its database. It reads `.env.example`, not `.env`. The parser
+and the chunker are the real ones; chapter notes, the summary, embeddings and answers are the
+fakes of the contracts, so no model is called and no key is needed. `E2E_PORT` moves the stack to
+another port (then set `E2E_BASE_URL=http://localhost:<port>` for the test). After a failure,
+`npx playwright show-trace test-results/<folder>/trace.zip` replays the run; CI keeps that folder
+and the logs of the containers as the artifact `e2e-results`.
+
 ## API so far
 
 All under `/api/v1`; the full reference is the OpenAPI page at `/api/v1/docs`.

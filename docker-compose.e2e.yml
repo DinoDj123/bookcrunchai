@@ -1,0 +1,49 @@
+# A second, separate stack for the end-to-end test (frontend/e2e, README "End-to-end test"). It is
+# an override of docker-compose.yml, so the test runs on the same images, through the same proxy:
+#
+#   cd frontend
+#   npm run e2e:up      build, apply the migrations, start and wait until healthy
+#   npm run e2e         the Playwright test, against http://localhost:8099
+#   npm run e2e:down    remove the stack and its volumes
+#
+# It can run beside the developer's own stack: its own project name (so its own containers,
+# network and volumes) and one published port.
+name: bookcrunch-e2e-test
+
+x-e2e-backend: &e2e-backend
+  # Never the developer's .env: it may hold a real API key, and the test needs none.
+  env_file: !override
+    - .env.example
+  environment:
+    # A real file goes through the real parser and chunker, so the test follows a book from the
+    # upload to a citation. Everything that would call a model is a fake (docs/contracts): fixed
+    # chapter notes and summary, bag-of-words vectors, and an answer that quotes the nearest
+    # passage. No LLM or embedding call is made.
+    BOOKCRUNCH_PARSER: real
+    BOOKCRUNCH_CHUNKER: real
+    BOOKCRUNCH_NOTES: fake
+    BOOKCRUNCH_SUMMARY: fake
+    BOOKCRUNCH_EMBEDDINGS: fake
+    BOOKCRUNCH_QA: fake
+
+services:
+  proxy:
+    # Only the application itself is published, on a port the developer's stack does not use.
+    ports: !override
+      - "${E2E_PORT:-8099}:80"
+
+  api:
+    <<: *e2e-backend
+
+  worker:
+    <<: *e2e-backend
+
+  postgres:
+    ports: !reset []
+    healthcheck:
+      # Over TCP, not the socket: while the image creates a new database it runs a temporary
+      # server on the socket only, and the migrations must not start against that one.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+
+  redis:
+    ports: !reset []

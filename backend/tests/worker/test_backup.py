@@ -168,6 +168,16 @@ def test_the_worker_runs_the_backup_every_day_at_three_utc() -> None:
     job = next(job for job in WorkerSettings.cron_jobs if job.name == "cron:backup_database")
 
     assert (job.hour, job.minute, job.run_at_startup) == (3, 0, False)
+    # ARQ reads the hour in the worker's time zone, which is the machine's unless it is set.
+    assert WorkerSettings.timezone is UTC
+
+
+def test_a_backup_cancelled_by_a_stopping_worker_gets_a_second_try() -> None:
+    # A deployment stops the worker; ARQ cancels the running task and leaves it queued for the
+    # next worker, which runs it only if the task has a try left. ARQ gives a cron task one.
+    job = next(job for job in WorkerSettings.cron_jobs if job.name == "cron:backup_database")
+
+    assert job.max_tries == 2
 
 
 async def test_a_storage_directory_that_cannot_be_written_is_logged_not_raised(
@@ -262,3 +272,21 @@ async def test_pg_dump_that_does_not_finish_is_killed(
 
     assert process.killed
     assert result == DumpResult(-1, "pg_dump did not finish in 0.01 seconds")
+
+
+async def test_pg_dump_is_killed_when_the_task_is_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # What ARQ does to a running task when the worker is told to stop.
+    process = FakeProcess(hangs=True)
+    start_process_with(monkeypatch, process)
+    task = asyncio.ensure_future(
+        run_pg_dump(tmp_path / "x.dump.partial", connection_environment(URL))
+    )
+    await asyncio.sleep(0.01)  # let it start and wait for pg_dump
+
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert process.killed

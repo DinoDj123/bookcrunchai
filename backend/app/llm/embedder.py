@@ -15,12 +15,17 @@ import logging
 from collections.abc import Sequence
 from typing import Any
 
+import openai
+
 from app.db.models import UsageStep
 from app.llm.base import EmbeddingResult
 from app.llm.client import OpenAICompatibleClient
 from app.llm.pricing import cost_usd
 
 logger = logging.getLogger(__name__)
+
+# The beginning of OpenRouter's message when no provider is left for a request.
+NO_ENDPOINTS = "No endpoints found"
 
 
 class OpenAICompatibleEmbedder(OpenAICompatibleClient):
@@ -66,6 +71,24 @@ class OpenAICompatibleEmbedder(OpenAICompatibleClient):
             model=model,
             input_tokens=input_tokens,
             cost_usd=cost,
+        )
+
+    def _rejection_is_temporary(self, error: openai.APIStatusError) -> bool:
+        """OpenRouter answers 404 "No endpoints found for <model>." whenever its routing leaves
+        no provider for the request (measured 04.12.2026): with the fixed provider not serving the
+        model, a provider name it does not know, or an input longer than the model's context. The
+        provider being down probably gives the same answer, and it could not be told apart from
+        the others. So it is treated as temporary: tried again, and in the end LLM_UNAVAILABLE
+        (retryable), so a short outage does not fail a book at once. The cost is that a wrong
+        EMBEDDING_PROVIDER fails only after the retries, as "unavailable"; scripts/llm_smoke.py
+        embedding finds it before. An input that is too long would be tried in vain as well, so
+        the caller keeps every request within the model's context."""
+        body = error.body
+        message = body.get("message") if isinstance(body, dict) else None
+        return (
+            error.status_code == 404
+            and isinstance(message, str)
+            and message.startswith(NO_ENDPOINTS)
         )
 
 

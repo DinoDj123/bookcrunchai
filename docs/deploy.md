@@ -4,15 +4,29 @@ The mentors proposed [Railway](https://railway.com) for the demo (specification 
 Railway builds the services from the Dockerfiles in this repository and deploys `main` on every
 push. Docker Compose (`docker-compose.yml`) is for local development only.
 
-> **Status (30.11.2026): not deployed yet.** Nothing in this document has been run on Railway.
-> The same images, commands and variables were run once on a developer machine (30.11.2026), with
-> a second Caddy in place of Railway's edge and fake chapter notes and summaries: the migration as
-> a pre-deploy step, registration, upload, a summary, a crash of the worker and a redeploy all
-> behaved as described here, also on the versions Railway's templates run (PostgreSQL 18,
-> Redis 8.2; Docker Compose uses 17 and 7). The daily database dump and its restore were tried
-> the same way on 01.12.2026 (Backups below). Those runs could not cover the build on Railway, its
-> private network, the permissions on the volume, or a real call to OpenRouter from Railway.
-> The statements about Railway below were checked against its documentation on 30.11.2026.
+> **Status (02.12.2026): deployed.** The application runs at
+> <https://proxy-production-43ff3358.up.railway.app>, in the Railway project `bookcrunch`, since
+> 01.12.2026 (`main` at `19dca70`; the `proxy`, `frontend` and `backend` deployments succeeded, by
+> Railway's records on GitHub). Checked from outside on 02.12.2026: `/api/v1/health` answers 200
+> through the proxy and the first page loads.
+>
+> **Not checked on Railway yet:** registration, an upload and a summary with a real call to
+> OpenRouter; writing to the volume; the first daily dump and a trial restore (Backups below); a
+> deployment started by a merge to `main` (there has been no merge since); and whether the
+> settings in the dashboard are the ones written here.
+>
+> Three other Railway projects are also connected to the repository. Each has one service,
+> `bookcrunchai`, built from the repository root, which fails on every push: those are the red
+> Railway statuses on `main`. They are not the application, and whoever created them can delete
+> them.
+>
+> Before the deployment the same images, commands and variables were run once on a developer
+> machine (30.11.2026), with a second Caddy in place of Railway's edge and fake chapter notes and
+> summaries: the migration as a pre-deploy step, registration, upload, a summary, a crash of the
+> worker and a redeploy all behaved as described here, also on the versions Railway's templates
+> run (PostgreSQL 18, Redis 8.2; Docker Compose uses 17 and 7). The daily database dump and its
+> restore were tried the same way on 01.12.2026 (Backups below). The statements about Railway
+> below were checked against its documentation on 30.11.2026.
 >
 > Who pays for the Railway project is open (specification Appendix E, question #9). What the
 > answer has to allow for (Railway's plans on 30.11.2026):
@@ -104,7 +118,7 @@ value. Secrets are set only in Railway, never in the repository.
 | `LLM_API_KEY` | An OpenRouter key made for the demo only, with a credit limit set on the key in OpenRouter. Not a developer's own key. |
 | `LLM_MODEL_FAST` | `google/gemma-4-26b-a4b-it` (chapter notes) |
 | `EMBEDDING_MODEL` | `baai/bge-m3` (embeddings of the chunks and of the questions, FR-010), through the same OpenRouter key. Railway's Trial has room for 5 services and all 5 are used, so bge-m3 does not run in Ollama as one more service. |
-| `EMBEDDING_PROVIDER` | `DeepInfra`. OpenRouter serves bge-m3 from more than one provider; fixing one gives the chunks and the questions vectors from the same server. If it is down, embedding and questions fail until it is back or the value is changed; after a change, check a question on a demo book. Check with `python scripts/llm_smoke.py embedding`. |
+| `EMBEDDING_PROVIDER` | `DeepInfra`. OpenRouter serves bge-m3 from more than one provider; fixing one gives the chunks and the questions vectors from the same server. If it is down, embedding and questions fail until it is back or the value is changed; after a change, check a question on a demo book. OpenRouter then answers 404 "No endpoints found", which the embedder tries again and reports as `LLM_UNAVAILABLE`. A misspelt name gets the same answer and fails the same way, so check it with `python scripts/llm_smoke.py embedding`. |
 | `LLM_MODEL_STRONG` | `google/gemma-4-31b-it` (book summary). Both are the models of the first measurements (30.11.2026). Every model named here needs a price in `backend/config/prices.json`; without one the book fails with `LLM_REQUEST_FAILED` before any call. |
 
 **proxy**
@@ -142,7 +156,7 @@ processed for the demo.
 Check afterwards:
 
 ```bash
-curl -i https://<name>.up.railway.app/api/v1/health      # 200 {"status":"ok"}
+curl -i https://proxy-production-43ff3358.up.railway.app/api/v1/health      # 200 {"status":"ok"}
 ```
 
 Then open the address in a browser, register and upload a small EPUB.
@@ -192,7 +206,9 @@ does not depend on the plan.
 (`backend/app/worker/backup.py`) and writes the whole database to
 `/data/storage/backups/bookcrunch_<date>_<time>.dump` on the volume of the `backend` service. The
 newest 7 dumps are kept. A dump that fails leaves no file and removes none of the older ones; the
-log then has a line starting with `Database dump failed`.
+log then has a line starting with `Database dump failed`. A dump cut short by a deployment is
+made again by the new worker about a minute after it starts (`cron:backup_database() try=2` in
+the log). The hour is UTC whatever time zone the service is in.
 
 **What is not covered.**
 

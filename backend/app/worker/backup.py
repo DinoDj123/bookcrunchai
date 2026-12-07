@@ -83,6 +83,11 @@ async def run_pg_dump(target: Path, environment: dict[str, str]) -> DumpResult:
         process.kill()
         await process.wait()
         return DumpResult(-1, f"pg_dump did not finish in {DUMP_TIMEOUT_SECONDS} seconds")
+    except asyncio.CancelledError:
+        # The worker is stopping (a deployment). pg_dump must not go on writing without it; the
+        # partial file is removed by the next run, which ARQ starts in the new worker.
+        process.kill()
+        raise
     return DumpResult(process.returncode or 0, errors.decode(errors="replace").strip())
 
 

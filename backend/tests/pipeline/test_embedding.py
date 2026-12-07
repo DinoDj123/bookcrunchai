@@ -9,10 +9,10 @@ from decimal import Decimal
 import pytest
 
 from app.db.models import UsageStep
-from app.llm.base import LLMError, LLMErrorCode
+from app.llm.base import EmbeddingResult, LLMError, LLMErrorCode
 from app.pipeline.contract import EMBED_BATCH_SIZE, EMBEDDING_DIMENSIONS
 from app.pipeline.embedding import embed_texts, unit_vector
-from app.pipeline.fake import EmbeddingResult, FakeEmbedder, fake_vector
+from app.pipeline.fake import FakeEmbedder, fake_vector
 
 pytestmark = pytest.mark.anyio
 

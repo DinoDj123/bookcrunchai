@@ -51,7 +51,8 @@ class Settings(BaseSettings):
     # or a wrongly priced model, not a price. Set from the first measurements (30.11.2026, Gemma 4
     # through OpenRouter): a book of 47,600 words cost about 0.013 USD with one summary, and the
     # largest test book with all four summaries is estimated at 0.10 USD (specification Appendix D).
-    # The sum covers everything the book ever cost, so questions (Week 3) count too.
+    # The sum covers what processing the book cost (notes, embeddings, summaries); questions (step
+    # qa) are outside it and limited by QUESTION_RATE_LIMIT instead (pipeline contract 13.7).
     book_cost_limit_usd: Decimal = Decimal("0.35")
     # Parallel LLM requests in one worker process, over all its jobs.
     llm_max_concurrency: int = 5
@@ -65,12 +66,32 @@ class Settings(BaseSettings):
     # (at most NOTES_BUDGET_TOKENS) and the longest answer it may get both fit into it.
     llm_context_tokens: int = 8192
 
+    # The embedding model (FR-010), served by the same server and key as the LLM. The default is
+    # the name Ollama knows BAAI bge-m3 by; through OpenRouter it is baai/bge-m3. It needs a price
+    # in config/prices.json too. Vectors of different models cannot be compared: after changing
+    # the model, the books embedded before must be embedded again.
+    embedding_model: str = "bge-m3"
+    # OpenRouter only: the one provider that serves the embedding model (for example DeepInfra),
+    # so the chunks of a book and the questions about it get their vectors from the same server
+    # (app.llm.embedder). Empty: the server decides; Ollama has no providers.
+    embedding_provider: str | None = None
+    # The texts of one embeddings request together, in estimated tokens (chunks.token_count). The
+    # worker sends at most 32 chunks per request (pipeline contract), which can be 16,000 tokens;
+    # OpenRouter's DeepInfra endpoint refuses a request over the model's context of 8,192 tokens
+    # with 404 "No endpoints found" (measured 02.12.2026: 7,943 tokens pass, 9,873 do not). 6,000
+    # leaves room for the error of the estimate, which is larger for Montenegrin text.
+    embedding_batch_tokens: int = 6000
+
     # Rate limits (section 4.2, app.api.rate_limit): login attempts per client address per minute,
     # uploads per user per hour.
     login_rate_limit: int = 10
     register_rate_limit: int = 5  # registrations per client address per minute
     upload_rate_limit: int = 20
     summary_rate_limit: int = 20  # summary jobs started per user per hour
+    # Questions per user per hour (FR-011). Questions are outside the cost limit per book, so this
+    # is their cost limit: one costs at most about 0.004 USD with google/gemma-4-31b-it (about
+    # 7,000 input and 900 output tokens), so 30 an hour are at most about 0.12 USD per user.
+    question_rate_limit: int = 30
 
     # Signs the session JWT (section 7.3). Must be overridden outside local development.
     jwt_secret: str = "change-me-local-only"
@@ -80,6 +101,12 @@ class Settings(BaseSettings):
     def empty_llm_base_url_means_the_default(cls, value: object) -> object:
         """.env.example leaves LLM_BASE_URL empty: then Ollama on this machine is used."""
         return value or DEFAULT_LLM_BASE_URL
+
+    @field_validator("embedding_provider", mode="before")
+    @classmethod
+    def empty_embedding_provider_means_none(cls, value: object) -> object:
+        """.env.example leaves EMBEDDING_PROVIDER empty."""
+        return value or None
 
     @property
     def is_local(self) -> bool:

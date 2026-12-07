@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Book, Job
+from app.llm.base import LLMError, LLMErrorCode
 from app.worker.jobs import GENERIC_ERROR_MESSAGE, MAX_TRIES, JobFailed, run_job
 
 pytestmark = pytest.mark.anyio
@@ -105,6 +106,36 @@ async def test_other_error_is_retried_and_the_handlers_changes_are_discarded(
 
     assert queued_job.status == "running"  # waiting for the next try
     assert (book.title, book.status) == ("book", "uploaded")
+
+
+@pytest.mark.parametrize(("job_try", "seconds"), [(1, 5), (2, 10)])
+async def test_next_try_after_an_ordinary_error_comes_soon(
+    ctx: dict[str, Any], queued_job: Job, job_try: int, seconds: int
+) -> None:
+    async def handler(*_args: Any) -> None:
+        raise RuntimeError("network is gone")
+
+    with pytest.raises(arq.Retry) as raised:
+        await run_job(ctx | {"job_try": job_try}, str(queued_job.id), handler)
+
+    assert raised.value.defer_score == seconds * 1000  # ARQ keeps the delay in milliseconds
+
+
+@pytest.mark.parametrize(("job_try", "seconds"), [(1, 30), (2, 60)])
+async def test_next_try_after_the_llm_service_was_unavailable_waits_for_its_limit_to_free_up(
+    ctx: dict[str, Any], queued_job: Job, job_try: int, seconds: int
+) -> None:
+    """Issue #33: a provider counts its limit per minute, and with 5 s and 10 s between the tries
+    all three of them were over before the limit freed up. The last try must start a full minute
+    after the one before it."""
+
+    async def handler(*_args: Any) -> None:
+        raise LLMError(LLMErrorCode.LLM_UNAVAILABLE, "429 from the provider", retryable=True)
+
+    with pytest.raises(arq.Retry) as raised:
+        await run_job(ctx | {"job_try": job_try}, str(queued_job.id), handler)
+
+    assert raised.value.defer_score == seconds * 1000
 
 
 async def test_other_error_on_the_last_try_fails_with_internal_error(

@@ -8,8 +8,16 @@ import pytest
 
 from app.core.config import get_settings
 from app.db.models import UsageStep
-from app.llm import FakeLLMClient, LLMError, LLMErrorCode, factory, make_llm_client
+from app.llm import (
+    FakeLLMClient,
+    LLMError,
+    LLMErrorCode,
+    factory,
+    make_embedder,
+    make_llm_client,
+)
 from app.llm.client import OpenAICompatibleLLMClient
+from app.llm.embedder import OpenAICompatibleEmbedder
 
 pytestmark = pytest.mark.anyio
 
@@ -61,6 +69,35 @@ def test_empty_server_address_means_ollama_on_this_machine(
     monkeypatch.setenv("LLM_BASE_URL", "")
 
     assert get_settings().llm_base_url == "http://localhost:11434/v1"
+
+
+def test_the_embedder_shares_the_server_and_the_semaphore_with_the_llm_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One key, one connection pool and one limit on parallel requests for both kinds of call."""
+    monkeypatch.setenv("BOOK_COST_LIMIT_USD", "1.25")
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "DeepInfra")
+    book_id, job_id = uuid.uuid4(), uuid.uuid4()
+
+    embedder = make_embedder(None, book_id, job_id)  # type: ignore[arg-type]
+    llm = make_llm_client(None, book_id, job_id)  # type: ignore[arg-type]
+
+    assert isinstance(embedder, OpenAICompatibleEmbedder)
+    assert embedder._sdk is llm._sdk  # type: ignore[attr-defined]
+    assert embedder._semaphore is llm._semaphore  # type: ignore[attr-defined]
+    assert (embedder._book_id, embedder._job_id) == (book_id, job_id)
+    assert embedder._cost_limit_usd == Decimal("1.25")
+    assert embedder._provider == "DeepInfra"
+
+
+def test_no_provider_is_fixed_unless_one_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    """.env.example leaves EMBEDDING_PROVIDER empty: Ollama has no providers to choose from."""
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "")
+
+    embedder = make_embedder(None, uuid.uuid4(), None)  # type: ignore[arg-type]
+
+    assert embedder._provider is None  # type: ignore[attr-defined]
+    assert get_settings().embedding_model == "bge-m3"  # the name Ollama knows it by
 
 
 async def test_fake_client_replays_its_script_and_remembers_calls() -> None:

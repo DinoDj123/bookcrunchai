@@ -48,6 +48,10 @@ docker compose run --rm api alembic upgrade head
 
 Stop with `docker compose down` (add `-v` to delete the database and uploaded files).
 
+To fill the demo library (FR-015) with the three public-domain test books and all their summaries:
+`docker compose exec api python scripts/seed_demo.py --wait`. The worker processes them with the
+configured models, so this takes a while and calls the LLM; running it again is safe.
+
 ## Develop without rebuilding images
 
 Run only PostgreSQL and Redis in Docker and the rest on your machine with hot reload:
@@ -116,6 +120,29 @@ export TEST_DATABASE_URL=postgresql+asyncpg://bookcrunch:bookcrunch@localhost:54
 pytest
 ```
 
+### End-to-end test
+
+One Playwright test (`frontend/e2e/happy-path.spec.ts`) walks the happy path in Chromium: register,
+log out, log in, upload *Pride and Prejudice*, wait until it is processed, generate the 5-minute
+summary, ask a question, open its citation in the chapter reader and see the quote marked.
+
+```bash
+# frontend/
+npx playwright install chromium   # once
+npm run e2e:up                    # build, migrate and start the e2e stack on http://localhost:8099
+npm run e2e                       # the test
+npm run e2e:down                  # remove the stack and its volumes
+```
+
+The e2e stack is `docker-compose.yml` with the override `docker-compose.e2e.yml`: the same images
+behind the same proxy, under its own project name (`bookcrunch-e2e-test`), so it runs beside the
+development stack and never touches its database. It reads `.env.example`, not `.env`. The parser
+and the chunker are the real ones; chapter notes, the summary, embeddings and answers are the
+fakes of the contracts, so no model is called and no key is needed. `E2E_PORT` moves the stack to
+another port (then set `E2E_BASE_URL=http://localhost:<port>` for the test). After a failure,
+`npx playwright show-trace test-results/<folder>/trace.zip` replays the run; CI keeps that folder
+and the logs of the containers as the artifact `e2e-results`.
+
 ## API so far
 
 All under `/api/v1`; the full reference is the OpenAPI page at `/api/v1/docs`.
@@ -126,18 +153,23 @@ All under `/api/v1`; the full reference is the OpenAPI page at `/api/v1/docs`.
 | `POST /auth/logout`, `GET /auth/me` | End the session; current user |
 | `POST /books` | Upload an EPUB or PDF (multipart field `file`, at most 50 MB): 202 with the book and its job, or 200 with the existing book if this user already uploaded the same file |
 | `POST /books/{id}/retry` | Process a failed book again: 202 with the book and its job, 409 `BOOK_NOT_FAILED` for a book that is being processed or is ready, 503 `QUEUE_UNAVAILABLE` if it cannot be queued now (the book stays `failed`) |
+| `DELETE /books/{id}` | Delete an own book with everything made from it (chapters, chunks, summaries, questions, jobs, usage rows) and its file: 204. 404 `BOOK_NOT_FOUND` for another user's book, 409 `DEMO_BOOK` for a demo book, 409 `BOOK_BUSY` while one of its jobs is running (processing or a summary); a job that only waits in the queue is deleted with the book and skipped by the worker |
 | `GET /books` | The library: own books and demo books, newest first (`is_demo` tells them apart) |
 | `GET /books/{id}` | One book with `chapter_count`, `active_job` (the processing job to poll, or null; summary jobs are not included), `error_message` of a failed book and usage totals |
 | `GET /books/{id}/chapters` | Table of contents: `position`, `title`, `kind`, `word_count`, `has_notes` |
+| `GET /books/{id}/chapters/{position}` | One chapter for the reader: `position`, `title`, `kind`, `word_count`, `previous` and `next` (`{position, title}` or null) and its `chunks` in reading order (`id`, `position`, `text`, `page_start`); 404 `CHAPTER_NOT_FOUND` for a position the book does not have |
 | `GET /books/{id}/usage` | Tokens and estimated cost by pipeline step and in total; `cost_usd` is a decimal string |
 | `POST /books/{id}/summaries` | Body `{"length": "5min"\|"15min", "language": "en"\|"cnr"}`. 200 with the summary if it is ready (from the cache, no LLM cost); otherwise 202 with `summary` and the `job` to poll. A failed summary is queued again; 409 `BOOK_NOT_READY` before the book is processed; 503 `QUEUE_UNAVAILABLE` if Redis is down (the summary stays `queued` and the same request later starts it) |
 | `GET /books/{id}/summaries?length=&language=` | The summary in any state: `overview`, `chapters`, `key_ideas`, `word_count`, and while it is not ready its latest `job` (stage, progress, error); 404 `SUMMARY_NOT_FOUND` if never requested |
+| `POST /books/{id}/questions` | Body `{"question": "...", "language": "en"\|"cnr"}` (1–500 characters after trimming; `language` is the language of the answer). 200 with `id`, `question`, `answer` (with markers `[1]`, `[2]` …), `answerable` and `citations` (`position`, `chunk_id`, `chapter_position`, `chapter_title`, `quote`, `page_start`). A book that does not answer the question gives `answerable: false` and no citations. 409 `BOOK_NOT_READY` before the book is processed or while a passage has no embedding; 502 `LLM_UNAVAILABLE` when the model cannot be reached (ask again), 502 `LLM_REQUEST_FAILED` when it refuses the request. Nothing is stored when the question fails |
+| `GET /books/{id}/questions` | The user's own questions about the book (also on a demo book): `questions`, the latest 100, oldest first; each is the body of the POST answer plus `language` and `created_at` |
 | `GET /jobs/{id}` | Status, stage and progress of a job; poll it while the job runs |
 
 Rate limits (429 `RATE_LIMITED`, with `details.retry_after_seconds` and a `Retry-After` header):
 10 login attempts and 5 registrations per minute per client address (`LOGIN_RATE_LIMIT`,
 `REGISTER_RATE_LIMIT`), 20 processed books per hour per user (`UPLOAD_RATE_LIMIT`) and 20 started
-summary jobs per hour per user (`SUMMARY_RATE_LIMIT`; a ready summary is never refused). The client
+summary jobs per hour per user (`SUMMARY_RATE_LIMIT`; a ready summary is never refused) and 30
+questions per hour per user (`QUESTION_RATE_LIMIT`; every accepted question counts). The client
 address is the one Caddy saw; an `X-Forwarded-For` header sent by the client is not trusted.
 Another user's book answers 404 `BOOK_NOT_FOUND` on every book endpoint; demo books can be read
 by everyone and changed by no one. A processed book is an upload that was stored or a retry; a
@@ -160,13 +192,27 @@ The API saves a row in `jobs` and puts only its ID on the Redis queue (`app/work
 worker (`app/worker/tasks.py`) reads the job and the book from PostgreSQL, runs the pipeline and
 writes status, results and errors back. PostgreSQL is the only place where job status lives.
 
-`process_book` runs the stages **parsing → chunking → chapter notes**, then marks the book `ready`
-(embedding comes in week 3). `jobs.progress` is one percentage for the whole job: parsing ends at
-10 %, chunking at 20 %, the chapter notes fill the rest chapter by chapter.
+`process_book` runs the stages **parsing → chunking → embedding → chapter notes**, then marks the
+book `ready`. `jobs.progress` is one percentage for the whole job: parsing ends at 10 %, chunking
+at 20 %, embedding at 30 %, the chapter notes fill the rest chapter by chapter.
 
-- Chapters and their chunks are stored together as soon as chunking is done, and every chapter's
-  notes as soon as they arrive. A retried job continues from there: a book that already has chunks
-  is not parsed again, and only chapters without notes get notes, so no LLM call is paid twice.
+- Chapters and their chunks are stored together as soon as chunking is done, the embeddings batch
+  by batch (at most 32 chunks and `EMBEDDING_BATCH_TOKENS` estimated tokens per request), and every chapter's notes as soon as they arrive. A retried job continues
+  from there: a book that already has chunks is not parsed again, only chunks without an embedding
+  are embedded, and only chapters without notes get notes, so no model call is paid twice.
+- Every chunk gets an embedding (FR-010) from the embedding model (`EMBEDDING_MODEL`, bge-m3),
+  called through the embedder of `app/llm`. `BOOKCRUNCH_EMBEDDINGS=fake` uses a fake embedder that
+  needs no model; its vectors cannot be compared with real ones, so books embedded with one must
+  be embedded again before the other is used.
+- Books that became `ready` before this stage existed have no embeddings. Once, after deploying
+  it: `docker compose exec worker python scripts/embed_existing_books.py` embeds their chunks
+  itself, batch by batch (`app/worker/backfill.py`). It does not run `process_book` again and
+  never changes a book's status: a ready book stays ready while it is embedded, and also if its
+  embedding fails (the model is down, or the book is at its cost limit), so its summaries are not
+  affected. Questions about a book with a chunk without a vector are refused until it has them;
+  running the script again continues where it stopped. Rejected: queuing `process_book` again,
+  which sets the book to `processing` and, if the embedding fails, leaves a working book
+  `failed`.
 - Chapter notes are written for front matter and chapters, not for back matter (pipeline
   contract, section 5).
 - Chunking and chapter notes are Track A's code, which the worker gets only through
@@ -278,7 +324,9 @@ one service only), plus PostgreSQL with pgvector and Redis. Every merge to `main
 setup, the variables, troubleshooting and backups are in [docs/deploy.md](docs/deploy.md). The
 worker dumps the database to the storage volume every day and keeps the newest 7 dumps
 (`backend/app/worker/backup.py`, specification 4.5), because Railway's volume backups are not in
-the plan the demo runs on. Not deployed yet.
+the plan the demo runs on. Deployed since 01.12.2026 at
+<https://proxy-production-43ff3358.up.railway.app>; what has and has not been checked there is at
+the top of the guide.
 
 ## Design decisions
 
@@ -297,6 +345,14 @@ the plan the demo runs on. Not deployed yet.
   would have to stay reachable from the internet) and one more Railway service uploading to an
   S3 bucket (one more account to pay for). The dumps do not survive the loss of the Railway
   project; a manual copy before the feature freeze covers that (docs/deploy.md).
+- **Demo books come from a script, not from an admin account** (`backend/scripts/seed_demo.py`,
+  `app/worker/demo_seed.py`). They belong to a seed user `demo@bookcrunch.invalid` with a random
+  password that is never shown; registration refuses the reserved `.invalid` domain, so nobody
+  can log in as it, and the API lets nobody retry or delete a demo book. The script stores the
+  books and queues the same jobs as an upload and a summary request, so demo books go through the
+  same pipeline, checks and cost limit as any other book; it is idempotent and retries failures
+  when run again. Rejected: an admin role in the API (a new permission model for one task) and
+  loading prepared rows from a database dump (they would not match the current pipeline).
 - **Data model in one module** (`backend/app/db/models.py`), one class per table of specification
   section 6.2. Allowed values (statuses, lengths, languages) are Python `StrEnum`s and VARCHAR
   columns with CHECK constraints, not PostgreSQL ENUM types, so adding a value does not need
@@ -320,6 +376,49 @@ the plan the demo runs on. Not deployed yet.
   already uploaded does not use it up. Retry shares the limit; otherwise one file that always
   fails could be processed without end. Rejected alternative: counting every request, which is
   one step instead of two but blocks a user who stored nothing.
+- **Questions** (`backend/app/api/questions.py`, pipeline contract 1.1, section 13): the API
+  checks the book, the question and the rate limit, embeds the question (step `qa`), retrieves
+  the 8 nearest passages and lets the model answer from them. Embedding, retrieval and answer are
+  Track A's code, reached only through the getters of `app.pipeline`; `BOOKCRUNCH_EMBEDDINGS=fake`
+  and `BOOKCRUNCH_QA=fake` work without any model. No transaction is open while a model works:
+  retrieval runs in the session's own transaction (it needs `SET LOCAL hnsw.iterative_scan`),
+  which is ended right after it, and the question and its citations are stored afterwards in one
+  new transaction, only if `validate_answer()` accepts the answer. A ready book with a passage
+  that has no embedding is refused with 409, because retrieval would not see that passage and the
+  answer could wrongly be "the book does not answer this".
+- **Questions are limited by a rate limit, not by the cost limit per book.** A question must not
+  fail because processing the book was expensive (and the cost of questions must not block a
+  later summary), so step `qa` is outside `BOOK_COST_LIMIT_USD`; every call is still recorded in
+  `llm_usage`. 30 questions per user per hour cost at most about 0.12 USD with
+  `google/gemma-4-31b-it`. The limit is counted when a question is accepted, in one step with the
+  check, so questions sent at the same moment cannot pass it together; a question that fails
+  afterwards still counts, as it may have cost something already.
+- **The chapter reader is its own page**, `/books/<id>/chapters/<position>`, not part of the
+  Contents tab. Specification 5.3 lists it as a page next to the book page, and the wireframe
+  (8.1) shows a single column of text, which a list of chapters with tabs above it is not. Its
+  own address can be shared and reloaded, and the browser's Back works. Key ideas (FR-009) and
+  the entries of the Contents tab link to it. A citation link adds
+  `?chunk=…&cite=…&quote=…&question=…`: the reader highlights that passage with the citation's
+  number, marks the quote in it and scrolls to it. Rejected: the reader inside the Contents tab
+  (the book's header and tabs would sit above every chapter, and a citation in the Ask tab would
+  have to switch tabs and lose its place) and reading the quote from `GET /questions` by
+  question ID (one more request for every citation, for text the link already has).
+- **The quote is found with whitespace collapsed** (`frontend/src/lib/quote.ts`), exactly as
+  `validate_answer()` checked it (pipeline contract 11, rule 5), and mapped back to the original
+  text, so a quote that runs across the blank line between two paragraphs is marked in both. If
+  it is still not found, the whole passage stays highlighted.
+- **Back from the reader returns to the answer.** A citation link writes `#question-<id>` into the
+  book page's address (`history.replaceState`) before the reader opens, and the reader's
+  "Back to the answer" goes there; the book page opens the Ask tab at that answer. Next.js keeps
+  the book page's state while the reader is open, so the Ask tab also remembers which answer was
+  opened. The older `#chapter-<n>` anchor now only brings a reloaded book page to the chapter in
+  the Contents tab.
+- **Errors of a question: a toast only where asking again can help.** Section 8.3 asks for toasts
+  with a retry action; the Ask tab uses one, with Try again, for `LLM_UNAVAILABLE`, a lost
+  connection and a 500. The other errors (409 `BOOK_NOT_READY`, 429, `LLM_REQUEST_FAILED`, 422)
+  stay on screen next to the question box instead, because they do not pass by themselves and a
+  toast would disappear while the user reads "try again in 30 minutes". Either way the question
+  stays in the box, as nothing was stored.
 - **Retry queues the failed job again under the same ID** instead of creating a new job. The
   same file uploaded again only returns the failed book (de-duplication), so
   `POST /books/{id}/retry` is the only way to process it again. If the job cannot be queued
@@ -331,6 +430,15 @@ the plan the demo runs on. Not deployed yet.
   between saving and enqueuing.
 - **Migrations are checked in CI.** `tests/db` applies all migrations to an empty database, runs
   `alembic check` (fails if a model changed without a migration) and checks the constraints.
+- **Books processed before chunking and chapter notes existed (issue #32).** Until 28.11.2026
+  `process_book` only parsed a book and marked it `ready`. Such a book could not get a summary
+  (`NO_CHAPTER_NOTES`) and could not be processed again, because a retry takes only a failed
+  book. Migration `0003` marks every `ready` book without chunks, or with a chapter that should
+  have notes and has none, as `failed` with `BOOK_NEEDS_REPROCESSING`; the book page then shows
+  why and offers Retry, which does what is missing. Only databases from week 1 have such books;
+  the deployed one does not. Rejected: a retry that also takes a `ready` book, with a 409 for
+  its summary and a button on the Summary tab (new API and UI for books that no version of the
+  application makes any more); only deleting old databases (the dead end stays in the code).
 
 ## Known limitations
 
@@ -339,7 +447,16 @@ Written as features land.
 - The rate limit windows are fixed, so a client can send up to twice the limit around the moment
   a window ends. Uploads sent at the same moment can also go over the upload limit by a few,
   because the limit is checked before the upload and counted after it.
-- With a free LLM provider a book can fail within a minute with "The AI service is not available
-  at the moment": a call is tried 3 times within 6 seconds and a job 3 times within about 15
-  seconds, while a provider's limit or overload often lasts longer. Notes that are already written
-  are kept, so pressing Retry continues with the remaining chapters (issue #33).
+- When the LLM provider is over its limit or overloaded, a call is tried 3 times within 6 seconds
+  and the job 3 times, 30 s and then 60 s apart (`LLM_RETRY_DELAY_SECONDS` in
+  `backend/app/worker/jobs.py`), so the last try starts a full minute after the one before it and
+  a per-minute limit has freed up by then. With 5 s and 10 s, as for other errors, a book failed
+  within a minute (issue #33). While the job waits, the book page shows its stage and the progress
+  stands still. A provider that stays unavailable for about two minutes still fails the book with
+  "The AI service is not available at the moment"; notes that are already written are kept, so
+  pressing Retry continues with the remaining chapters. Not done: throttling the requests to a
+  configured limit of the provider (specification 11.3), which helps only where the limit is
+  known and low (a free tier), and keeping the finished parts of a summary between the tries of
+  its job: a summary starts from the beginning on every try.
+- The question history returns the latest 100 questions of a book, without paging. An answer is
+  not streamed: the user waits for the whole answer (specification 4.1: under 15 seconds).

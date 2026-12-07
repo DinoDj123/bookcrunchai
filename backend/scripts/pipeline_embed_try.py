@@ -29,13 +29,12 @@ import openai
 
 from app.core.config import get_settings
 from app.db.models import UsageStep
-from app.llm.base import LLMError, LLMErrorCode
+from app.llm.base import EmbeddingResult, LLMError, LLMErrorCode
 from app.llm.factory import NO_KEY
 from app.parsing.parser import parse_book
 from app.pipeline import EMBED_BATCH_SIZE, RETRIEVAL_K
 from app.pipeline.chunking import chunk_chapter
 from app.pipeline.embedding import embed_texts
-from app.pipeline.fake import EmbeddingResult  # TODO: from app.llm.base after Daris's PR
 
 BOOKS = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "books"
 QUESTIONS = {

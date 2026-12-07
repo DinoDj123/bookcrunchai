@@ -278,7 +278,9 @@ one service only), plus PostgreSQL with pgvector and Redis. Every merge to `main
 setup, the variables, troubleshooting and backups are in [docs/deploy.md](docs/deploy.md). The
 worker dumps the database to the storage volume every day and keeps the newest 7 dumps
 (`backend/app/worker/backup.py`, specification 4.5), because Railway's volume backups are not in
-the plan the demo runs on. Not deployed yet.
+the plan the demo runs on. Deployed since 01.12.2026 at
+<https://proxy-production-43ff3358.up.railway.app>; what has and has not been checked there is at
+the top of the guide.
 
 ## Design decisions
 

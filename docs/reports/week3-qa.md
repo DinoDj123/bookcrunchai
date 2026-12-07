@@ -161,7 +161,8 @@ the comment of `MAX_RELEVANT_DISTANCE` in `qa.py`.
 
 ## Open problems
 
-1. **Quotes that are almost verbatim are rejected** (3 of 5 wrong answers, and 8 of 39 citations).
+1. **Quotes that are almost verbatim are rejected** (3 of 5 wrong answers, and 8 of 39 citations;
+   addressed, see "After the quote fix").
    gemma3:12b changes a pronoun at the start ("she proceeded" for "he proceeded"), leaves out words in
    the middle, or joins sentences that are not adjacent. Proposals: (a) in the prompt, ask for one
    sentence of at most about 25 words, copied character by character; (b) when a quote is not found,
@@ -179,3 +180,35 @@ the comment of `MAX_RELEVANT_DISTANCE` in `qa.py`.
    list a few words to prefer ("hiljada", not "tisuća").
 6. **Not measured:** the hosted provider (OpenRouter) and models other than gemma3:12b; the set is
    small (21 + 9 questions), so the percentages are rough.
+
+## After the quote fix
+
+07.12.2026, same models, machine and script (`--id tp-03 --id tp-04 --id md-03 --id pp-03`). Two
+changes (open problem 1): the prompt asks for one unbroken quote from one sentence, at most 15
+words, copied letter by letter; and a quote that is not in the passages as it is is shortened to
+its longest unbroken run of whole words that is (at least 6 words and half of the quote; the stored
+quote is still the chunk's own text, warning "quote shortened to its verbatim part").
+
+| Id | Before: statements kept, grade | After: statements kept, grade | What helped |
+|---|---|---|---|
+| tp-03 Flatterers | 0/2, wrong (refused) | 3/3, correct | exact quotes this time |
+| tp-04 Fox and lion | 0/1, wrong (refused) | 1/1, correct | exact quote this time |
+| md-03 Unwilling to rise | 1/3, correct | 3/3, correct | 1 quote shortened (16 of 31 words) |
+| pp-03 Whom Charlotte marries | 0/2, wrong (refused) | 2/2, correct | 1 quote shortened (22 of 23 words: "she proceeded" → "proceeded") |
+| **All four** | 1/8 statements, 1 correct | **9/9 statements, 4 correct** | |
+
+Overall that would move the 21 answerable questions from 10 / 6 / 5 (correct / partial / wrong) to
+13 / 6 / 2. This assumes the other answers stay the same, which was not measured.
+
+Limits of this check:
+- One run per question. gemma3:12b samples its answer, so the exact quotes in tp-03 and tp-04 may
+  come from the new prompt or from chance.
+- The 15-word limit is mostly ignored: 7 of the 9 quotes had more than 15 words (16 to 34). All of
+  them were either verbatim or correctly shortened.
+- In md-03 the model wrote "stirred up...Am I" without spaces, so the kept part ended at "stirred".
+  An ellipsis now separates words, so the same quote would keep "stirred up" (test
+  `test_an_ellipsis_without_spaces_ends_the_verbatim_part_after_the_word`).
+- The shortened quote can be less specific than the statement, for example md-03 statement 1
+  ("…unwilling to do what you were born to do") keeps only "it is to go about a man's work that I
+  am stirred". The known limit (a real quote that does not fully support the statement) still
+  applies.

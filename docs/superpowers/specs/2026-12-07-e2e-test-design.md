@@ -53,10 +53,10 @@ API, the worker and the database working together, which is exactly what the liv
   read): the clean case of the three test books and the main book of the demo.
 - **Where the code is:** `frontend/e2e/happy-path.spec.ts` and `frontend/playwright.config.ts`;
   `@playwright/test` is a development dependency of the frontend. `npm run e2e` runs the test
-  against `E2E_BASE_URL` (default `http://localhost:8090`).
+  against `E2E_BASE_URL` (default `http://localhost:8099`).
 - **The stack:** `docker-compose.e2e.yml` in the repository root, used as
-  `docker compose -p bookcrunch-e2e --env-file .env.example -f docker-compose.yml -f docker-compose.e2e.yml ...`.
-  The proxy listens on `E2E_PORT` (8090). `npm run e2e:up` builds and starts it and applies the
+  `docker compose -p bookcrunch-e2e-test --env-file .env.example -f docker-compose.yml -f docker-compose.e2e.yml ...`.
+  The proxy listens on `E2E_PORT` (8099). `npm run e2e:up` builds and starts it and applies the
   migrations; `npm run e2e:down` removes it with its volumes, so every run starts from an empty
   database.
 - **The user:** a new email address in every run, so a stack that was not removed still works.
@@ -69,8 +69,17 @@ API, the worker and the database working together, which is exactly what the liv
   reader finds things. No test ids are added to the application.
 - **CI:** a new job `e2e` in `.github/workflows/ci.yml`: start the stack, install Chromium, run
   the test, and on failure upload Playwright's trace and the logs of the containers.
-- **Documentation:** a short section in the README (how to run it), and the E2E row of
-  specification 10.1 gets its file.
+- **Documentation:** a short section in the README (how to run it). The E2E row of specification
+  10.1 is left as it is: section 10 is Track A's.
+- **The branch:** `feat/e2e-test` is made from `feat/ask-tab` (#48) and has `feat/embedding-stage`
+  (#45) merged into it. The first run of the test showed why: #48 does not contain #45, so on that
+  branch no chunk gets an embedding and every question is refused with `BOOK_NOT_READY`. The pull
+  request can be merged after #45 and #48.
+- **Names found taken on the developer's machine:** port 8090, and the project name
+  `bookcrunch-e2e` (volumes of a stack started by hand on 27.11.2026). Hence port 8099 and the
+  name `bookcrunch-e2e-test`.
+- **The database's health check** is made over TCP in the e2e stack: while the PostgreSQL image
+  creates a new database it answers on the socket only, and the migrations would start too early.
 
 ## Left to the builder
 

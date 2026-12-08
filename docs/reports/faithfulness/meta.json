@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-08T17:45:20",
+  "application": "https://proxy-production-43ff3358.up.railway.app",
+  "account": "eval-faithfulness@example.com",
+  "length": "5min",
+  "summary_model": "google/gemma-4-31b-it",
+  "summary_model_source": "LLM_MODEL_STRONG on Railway as docs/deploy.md gives it; the API does not return the model of a summary",
+  "seed": 2026,
+  "sample_per_book_and_language": 25,
+  "passages": "bge-m3 at http://localhost:11434/v1",
+  "division": {
+    "calibration": 10,
+    "both": 20,
+    "dino": 60,
+    "daris": 60
+  },
+  "summaries": [
+    {
+      "book": "Pride and Prejudice",
+      "book_id": "cfca491d-aed6-4fb5-bbd1-eb5406c19c37",
+      "language": "en",
+      "summary_id": "41036f7b-c736-4b67-a169-bfa678acfa7d",
+      "word_count": 1096,
+      "claims": 108,
+      "sampled": 25
+    },
+    {
+      "book": "Pride and Prejudice",
+      "book_id": "cfca491d-aed6-4fb5-bbd1-eb5406c19c37",
+      "language": "cnr",
+      "summary_id": "718823e4-87c3-489d-9ad6-8771204cf2b3",
+      "word_count": 1067,
+      "claims": 108,
+      "sampled": 25
+    },
+    {
+      "book": "The Prince",
+      "book_id": "8fa99608-6b7f-4e62-9561-f81bc73cb4c7",
+      "language": "en",
+      "summary_id": "80e162fa-9a18-4682-b603-c78efc951a84",
+      "word_count": 1076,
+      "claims": 71,
+      "sampled": 25
+    },
+    {
+      "book": "The Prince",
+      "book_id": "8fa99608-6b7f-4e62-9561-f81bc73cb4c7",
+      "language": "cnr",
+      "summary_id": "e44e6c69-eb65-4333-b10a-090f9a9747a3",
+      "word_count": 948,
+      "claims": 66,
+      "sampled": 25
+    },
+    {
+      "book": "Meditations",
+      "book_id": "c11a3042-7f09-4e6e-b238-ec1e4609744e",
+      "language": "en",
+      "summary_id": "bd27a702-acae-4651-9573-807a78f495f1",
+      "word_count": 1076,
+      "claims": 70,
+      "sampled": 25
+    },
+    {
+      "book": "Meditations",
+      "book_id": "c11a3042-7f09-4e6e-b238-ec1e4609744e",
+      "language": "cnr",
+      "summary_id": "765be0b9-b57a-4f9a-aa79-79e95e4a8fa5",
+      "word_count": 1070,
+      "claims": 78,
+      "sampled": 25
+    }
+  ]
+}

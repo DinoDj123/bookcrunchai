@@ -4,17 +4,34 @@ The mentors proposed [Railway](https://railway.com) for the demo (specification 
 Railway builds the services from the Dockerfiles in this repository and deploys `main` on every
 push. Docker Compose (`docker-compose.yml`) is for local development only.
 
-> **Status (02.12.2026): deployed.** The application runs at
-> <https://proxy-production-43ff3358.up.railway.app>, in the Railway project `bookcrunch`, since
-> 01.12.2026 (`main` at `19dca70`; the `proxy`, `frontend` and `backend` deployments succeeded, by
-> Railway's records on GitHub). Checked from outside on 02.12.2026: `/api/v1/health` answers 200
-> through the proxy and the first page loads.
+> **Status (08.12.2026): deployed, and the demo flow checked with real models.** The application
+> runs at <https://proxy-production-43ff3358.up.railway.app>, in the Railway project `bookcrunch`,
+> since 01.12.2026. On 08.12.2026 `backend` runs `main` at `21075c1` and `frontend` at `6393f24`
+> (Railway's list of deployments; the merges after `21075c1` changed nothing in `backend/`),
+> `/api/v1/health` answers 200 through the proxy and the first page loads.
 >
-> **Not checked on Railway yet:** registration, an upload and a summary with a real call to
-> OpenRouter; writing to the volume; a restore on Railway itself (on 08.12.2026 the daily dumps
-> were checked and a dump from Railway was restored on a developer machine: Backups below); a
-> deployment started by a merge to `main` (there has been no merge since); and whether the
-> settings in the dashboard are the ones written here.
+> **Checked on Railway (07–08.12.2026):**
+>
+> - **The demo flow with real models** (`npm run e2e:live`, README "Check of the deployed
+>   application"; two runs with *Meditations*, `main` at `27cfe94`): registration, the upload,
+>   processing in 66 and 89 s, the 5-minute summary in English, three questions with their
+>   citations opened in the reader, and a refusal of a question the book does not answer. The
+>   5-minute summary in Montenegrin failed at the first try in both runs and was made at the
+>   second (issue #60). The book cost 0.025 USD.
+> - **Writing to the volume.** It is mounted at `/data/storage` (434 MB, 13% used). Book files
+>   uploaded on 01.12.2026 were still there on 08.12.2026, after the deployments in between, next
+>   to the daily dumps (Backups below).
+> - **A merge to `main` deploys by itself.** The merge of #58 (`27cfe94`, 07.12.2026) deployed
+>   `backend` and `frontend`. Railway skips a service whose files did not change: the merge of #61
+>   deployed only `frontend`, and the merge of #62 (only `docker-compose.yml`) none.
+> - **The variables in the dashboard** of `backend`, `proxy` and `frontend` are the ones in
+>   Variables below (compared on 08.12.2026; of the secrets and the addresses only that they are
+>   set, and that `DATABASE_URL` has a host on the private network).
+>
+> **Not checked on Railway yet:** a restore on Railway itself (on 08.12.2026 the daily dumps were
+> checked and a dump from Railway was restored on a developer machine: Backups below); a job
+> interrupted by a deployment (Deploying below); and the settings of the services other than the
+> variables (the pre-deploy command, the health check).
 >
 > Three other Railway projects are also connected to the repository. Each has one service,
 > `bookcrunchai`, built from the repository root, which fails on every push: those are the red
@@ -115,12 +132,15 @@ value. Secrets are set only in Railway, never in the repository.
 | `RAILWAY_RUN_UID` | `0`. Railway mounts volumes as root and the image runs as a non-root user, which could not write to the volume otherwise. |
 | `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | `10`. Time between SIGTERM and SIGKILL when a deployment is replaced; Railway's default is 0, which kills the API and the worker at once. Both stopped cleanly within a second in the local run. |
 | `BOOKCRUNCH_PARSER` | `real` |
+| `BOOKCRUNCH_CHUNKER`, `BOOKCRUNCH_NOTES`, `BOOKCRUNCH_SUMMARY` | `real`, which is also the default. `BOOKCRUNCH_EMBEDDINGS` and `BOOKCRUNCH_QA` are not set on Railway and are `real` by default, so the questions are answered by the model. `.env.example` has `BOOKCRUNCH_QA=fake`: do not copy that line. |
 | `LLM_BASE_URL` | `https://openrouter.ai/api/v1`. Railway has no GPU, so the models run at OpenRouter, a hosted provider of open-weight models (specification 5.5), not in Ollama. |
 | `LLM_API_KEY` | An OpenRouter key made for the demo only, with a credit limit set on the key in OpenRouter. Not a developer's own key. |
 | `LLM_MODEL_FAST` | `google/gemma-4-26b-a4b-it` (chapter notes) |
 | `EMBEDDING_MODEL` | `baai/bge-m3` (embeddings of the chunks and of the questions, FR-010), through the same OpenRouter key. Railway's Trial has room for 5 services and all 5 are used, so bge-m3 does not run in Ollama as one more service. |
 | `EMBEDDING_PROVIDER` | `DeepInfra`. OpenRouter serves bge-m3 from more than one provider; fixing one gives the chunks and the questions vectors from the same server. If it is down, embedding and questions fail until it is back or the value is changed; after a change, check a question on a demo book. OpenRouter then answers 404 "No endpoints found", which the embedder tries again and reports as `LLM_UNAVAILABLE`. A misspelt name gets the same answer and fails the same way, so check it with `python scripts/llm_smoke.py embedding`. |
 | `LLM_MODEL_STRONG` | `google/gemma-4-31b-it` (book summary). Both are the models of the first measurements (30.11.2026). Every model named here needs a price in `backend/config/prices.json`; without one the book fails with `LLM_REQUEST_FAILED` before any call. |
+| `LLM_MAX_CONCURRENCY` | `2`: parallel requests to the model in the worker. The default in the code is 5. |
+| `BOOK_COST_LIMIT_USD`, `NOTES_BUDGET_TOKENS`, `LLM_CONTEXT_TOKENS` | `0.35`, `6000` and `8192`: set on Railway to the same values as the defaults in the code (`.env.example`). |
 
 **proxy**
 

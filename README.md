@@ -143,6 +143,29 @@ another port (then set `E2E_BASE_URL=http://localhost:<port>` for the test). Aft
 `npx playwright show-trace test-results/<folder>/trace.zip` replays the run; CI keeps that folder
 and the logs of the containers as the artifact `e2e-results`.
 
+### Check of the deployed application
+
+`frontend/e2e-live/demo-flow.spec.ts` walks the flow of the demo (specification 10.3) on a deployed
+application **with real models**: register, upload a test book, wait until it is processed, the
+5-minute summary in English and in Montenegrin, three questions with a citation opened in the
+reader, one question the book does not answer, and the cost of the book. It prints how long every
+step took and what the book cost.
+
+```bash
+# frontend/
+LIVE_BASE_URL=https://<address of the application> npm run e2e:live
+```
+
+Run by hand only: it calls the models and costs money (about 0.1 USD for a small book), so it has
+its own configuration (`playwright.live.config.ts`), refuses to run without `LIVE_BASE_URL`, and is
+not part of `npm run e2e` or CI. `LIVE_BOOK` chooses another file of
+`backend/tests/fixtures/books` (default `meditations.epub`); the questions come from
+`backend/tests/fixtures/qa/questions.json`. What the application must do stops the run; what
+depends on the model (an answer with citations, a refusal of a question the book does not answer,
+Latin script in the Montenegrin summary) is reported at the end without stopping it. The account
+and the book stay in place, to be looked at afterwards; the log-in is printed after registering.
+A summary that fails is tried once more, as a user would, and the first failure is reported.
+
 ## API so far
 
 All under `/api/v1`; the full reference is the OpenAPI page at `/api/v1/docs`.

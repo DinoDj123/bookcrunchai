@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, errorMessage } from "@/lib/api";
 import { type ActiveJob, getJob, POLL_INTERVAL_MS } from "@/lib/books";
+import { OUTPUT_LANGUAGES, useOutputLanguage } from "@/lib/output-language";
 import {
   findSummary,
   isQueued,
@@ -21,11 +22,6 @@ import {
 const LENGTHS = [
   { value: "5min", label: "5 minutes" },
   { value: "15min", label: "15 minutes" },
-] as const;
-
-const LANGUAGES = [
-  { value: "en", label: "English" },
-  { value: "cnr", label: "Montenegrin" },
 ] as const;
 
 const GENERATION_FAILED = "The summary could not be generated.";
@@ -241,7 +237,8 @@ type Props = {
  *  and the summary for that choice. */
 export function SummaryTab({ bookId, bookReady }: Props) {
   const [length, setLength] = useState<SummaryLength>("5min");
-  const [language, setLanguage] = useState<SummaryLanguage>("en");
+  // One choice for the whole book page: the Ask tab shows and changes the same one.
+  const [language, setLanguage] = useOutputLanguage();
 
   if (!bookReady) {
     return (
@@ -257,7 +254,7 @@ export function SummaryTab({ bookId, bookReady }: Props) {
         <OptionGroup legend="Length" options={LENGTHS} value={length} onChange={setLength} />
         <OptionGroup
           legend="Language"
-          options={LANGUAGES}
+          options={OUTPUT_LANGUAGES}
           value={language}
           onChange={setLanguage}
         />

@@ -525,7 +525,8 @@ def summary_markdown(book: str, language: str, summary: dict[str, Any]) -> str:
 
 def write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    path.write_text(text, encoding="utf-8", newline="\n")  # LF also on Windows
 
 
 # ---------------------------------------------------------------- score
@@ -783,7 +784,8 @@ def export(args: argparse.Namespace) -> int:
                 )
                 markdown = output / "summaries" / f"{book_slug(title)}-{language}.md"
                 markdown.parent.mkdir(parents=True, exist_ok=True)
-                markdown.write_text(summary_markdown(title, language, summary), encoding="utf-8")
+                text = summary_markdown(title, language, summary)
+                markdown.write_text(text, encoding="utf-8", newline="\n")  # LF also on Windows
             usage = api.request("GET", f"/books/{book['id']}/usage").json()
             costs[title] = {"book_id": book["id"]} | usage
     finally:

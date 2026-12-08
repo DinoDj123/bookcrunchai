@@ -143,6 +143,29 @@ another port (then set `E2E_BASE_URL=http://localhost:<port>` for the test). Aft
 `npx playwright show-trace test-results/<folder>/trace.zip` replays the run; CI keeps that folder
 and the logs of the containers as the artifact `e2e-results`.
 
+### Check of the deployed application
+
+`frontend/e2e-live/demo-flow.spec.ts` walks the flow of the demo (specification 10.3) on a deployed
+application **with real models**: register, upload a test book, wait until it is processed, the
+5-minute summary in English and in Montenegrin, three questions with a citation opened in the
+reader, one question the book does not answer, and the cost of the book. It prints how long every
+step took and what the book cost.
+
+```bash
+# frontend/
+LIVE_BASE_URL=https://<address of the application> npm run e2e:live
+```
+
+Run by hand only: it calls the models and costs money (about 0.1 USD for a small book), so it has
+its own configuration (`playwright.live.config.ts`), refuses to run without `LIVE_BASE_URL`, and is
+not part of `npm run e2e` or CI. `LIVE_BOOK` chooses another file of
+`backend/tests/fixtures/books` (default `meditations.epub`); the questions come from
+`backend/tests/fixtures/qa/questions.json`. What the application must do stops the run; what
+depends on the model (an answer with citations, a refusal of a question the book does not answer,
+Latin script in the Montenegrin summary) is reported at the end without stopping it. The account
+and the book stay in place, to be looked at afterwards; the log-in is printed after registering.
+A summary that fails is tried once more, as a user would, and the first failure is reported.
+
 ## API so far
 
 All under `/api/v1`; the full reference is the OpenAPI page at `/api/v1/docs`.
@@ -161,7 +184,7 @@ All under `/api/v1`; the full reference is the OpenAPI page at `/api/v1/docs`.
 | `GET /books/{id}/usage` | Tokens and estimated cost by pipeline step and in total; `cost_usd` is a decimal string |
 | `POST /books/{id}/summaries` | Body `{"length": "5min"\|"15min", "language": "en"\|"cnr"}`. 200 with the summary if it is ready (from the cache, no LLM cost); otherwise 202 with `summary` and the `job` to poll. A failed summary is queued again; 409 `BOOK_NOT_READY` before the book is processed; 503 `QUEUE_UNAVAILABLE` if Redis is down (the summary stays `queued` and the same request later starts it) |
 | `GET /books/{id}/summaries?length=&language=` | The summary in any state: `overview`, `chapters`, `key_ideas`, `word_count`, and while it is not ready its latest `job` (stage, progress, error); 404 `SUMMARY_NOT_FOUND` if never requested |
-| `POST /books/{id}/questions` | Body `{"question": "...", "language": "en"\|"cnr"}` (1–500 characters after trimming; `language` is the language of the answer). 200 with `id`, `question`, `answer` (with markers `[1]`, `[2]` …), `answerable` and `citations` (`position`, `chunk_id`, `chapter_position`, `chapter_title`, `quote`, `page_start`). A book that does not answer the question gives `answerable: false` and no citations. 409 `BOOK_NOT_READY` before the book is processed or while a passage has no embedding; 502 `LLM_UNAVAILABLE` when the model cannot be reached (ask again), 502 `LLM_REQUEST_FAILED` when it refuses the request. Nothing is stored when the question fails |
+| `POST /books/{id}/questions` | Body `{"question": "...", "language": "en"\|"cnr"}` (1–500 characters after trimming; `language` is the language of the answer). 200 with `id`, `question`, `answer` (with markers `[1]`, `[2]` …), `answerable` and `citations` (`position`, `chunk_id`, `chapter_position`, `chapter_title`, `quote`, `page_start`). A book that does not answer the question gives `answerable: false` and no citations. 409 `BOOK_NOT_READY` before the book is processed or while a passage has no embedding; 502 `LLM_UNAVAILABLE` when the model cannot be reached (ask again), 502 `LLM_REQUEST_FAILED` when it refuses the request; 404 `BOOK_NOT_FOUND` also when the book is deleted while the answer is being written. Nothing is stored when the question fails |
 | `GET /books/{id}/questions` | The user's own questions about the book (also on a demo book): `questions`, the latest 100, oldest first; each is the body of the POST answer plus `language` and `created_at` |
 | `GET /jobs/{id}` | Status, stage and progress of a job; poll it while the job runs |
 

@@ -57,7 +57,11 @@ services:
     command: arq app.worker.settings.WorkerSettings
 
   postgres:
-    image: pgvector/pgvector:pg17
+    # A version, not the moving tag pg17, which went from pgvector 0.8.7 to 1.0.0 on 08.12.2026.
+    # 1.0.0 changes defaults (hnsw.iterative_scan is strict_order instead of off), so a new
+    # version is a decision with its own pull request. Keep the image in .github/workflows/ci.yml
+    # the same.
+    image: pgvector/pgvector:0.8.7-pg17
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}

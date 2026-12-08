@@ -49,7 +49,10 @@ test("happy path: log in, upload, summary, question, citation", async ({ page })
 
   await test.step("the book is processed", async () => {
     // Parsing, chunking, embedding and chapter notes of a whole novel; only the model is faked.
-    await expect(page.getByText("Ready", { exact: true })).toBeVisible({ timeout: 120_000 });
+    // Only what is on the screen: Next.js keeps the library page in the document, hidden (React
+    // Activity), and every ready demo book there has its own "Ready".
+    const ready = page.getByText("Ready", { exact: true }).filter({ visible: true });
+    await expect(ready).toBeVisible({ timeout: 120_000 });
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Pride and Prejudice/i);
     await expect(page.getByText(/^\d+ chapters$/)).toBeVisible();
   });

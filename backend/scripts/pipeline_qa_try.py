@@ -106,6 +106,8 @@ def parse_args() -> argparse.Namespace:
 
 def load_questions(args: argparse.Namespace) -> list[Question]:
     if args.question:
+        if args.id:
+            raise SystemExit("--id chooses questions of --questions; it cannot be used with -q")
         book = args.book or "the-prince.pdf"
         return [
             Question(f"q{number}", book, text, args.language, None)
@@ -113,6 +115,9 @@ def load_questions(args: argparse.Namespace) -> list[Question]:
         ]
     items = json.loads(args.questions.read_text(encoding="utf-8"))
     questions = [Question(**item) for item in items]
+    unknown = sorted(set(args.id or ()) - {q.id for q in questions})
+    if unknown:
+        raise SystemExit(f"no question with --id {', '.join(unknown)} in {args.questions}")
     return [
         q
         for q in questions
@@ -296,7 +301,7 @@ async def main() -> int:
     settings = get_settings()
     questions = load_questions(args)
     if not questions:
-        print("no questions (check --book)")
+        print("no questions (check --book and --id)")
         return 1
     model = args.model or settings.llm_model_strong
     base_url = args.base_url or settings.llm_base_url

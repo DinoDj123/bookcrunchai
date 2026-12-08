@@ -132,7 +132,7 @@ value. Secrets are set only in Railway, never in the repository.
 | `RAILWAY_RUN_UID` | `0`. Railway mounts volumes as root and the image runs as a non-root user, which could not write to the volume otherwise. |
 | `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | `10`. Time between SIGTERM and SIGKILL when a deployment is replaced; Railway's default is 0, which kills the API and the worker at once. Both stopped cleanly within a second in the local run. |
 | `BOOKCRUNCH_PARSER` | `real` |
-| `BOOKCRUNCH_CHUNKER`, `BOOKCRUNCH_NOTES`, `BOOKCRUNCH_SUMMARY` | `real`, which is also the default. `BOOKCRUNCH_EMBEDDINGS` and `BOOKCRUNCH_QA` are not set on Railway and are `real` by default, so the questions are answered by the model. `.env.example` has `BOOKCRUNCH_QA=fake`: do not copy that line. |
+| `BOOKCRUNCH_CHUNKER`, `BOOKCRUNCH_NOTES`, `BOOKCRUNCH_SUMMARY` | `real`, which is also the default. `BOOKCRUNCH_EMBEDDINGS` and `BOOKCRUNCH_QA` are not set on Railway and are `real` by default, so the questions are answered by the model. Neither may be `fake` there. |
 | `LLM_BASE_URL` | `https://openrouter.ai/api/v1`. Railway has no GPU, so the models run at OpenRouter, a hosted provider of open-weight models (specification 5.5), not in Ollama. |
 | `LLM_API_KEY` | An OpenRouter key made for the demo only, with a credit limit set on the key in OpenRouter. Not a developer's own key. |
 | `LLM_MODEL_FAST` | `google/gemma-4-26b-a4b-it` (chapter notes) |
@@ -400,7 +400,7 @@ on a machine was not measured: build them the day before (the same `docker compo
 - **A new question, a new summary or a new upload calls the models,** so `.env` needs the values
   of the `backend` service on Railway (Variables above): `LLM_BASE_URL`, `LLM_API_KEY`,
   `LLM_MODEL_FAST`, `LLM_MODEL_STRONG`, `EMBEDDING_MODEL` and `EMBEDDING_PROVIDER`, and
-  `BOOKCRUNCH_QA=real` (`.env.example` has `fake`). The embedding model and its provider must be
+  `BOOKCRUNCH_QA=real` (not `fake`). The embedding model and its provider must be
   the ones that made the vectors in the dump, or a question finds the wrong passages. Not tried
   with real models.
 - **The book files are not in the dump.** Every book in the dump of 08.12 is already chunked, so

@@ -2,9 +2,11 @@
 
 import csv
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 from openpyxl import Workbook
@@ -179,56 +181,122 @@ def test_score_counts_labels_and_rates_per_book_and_language(tmp_path: Path) -> 
     assert result["by_language"]["cnr"]["claims"] == 2
 
 
-def test_two_files_count_every_claim_once_with_the_stricter_label(tmp_path: Path) -> None:
+SHARED = [
+    ("c1", "calibration", "The Prince", "en"),
+    ("b1", "both", "The Prince", "en"),
+    ("b2", "both", "The Prince", "en"),
+    ("b3", "both", "The Prince", "cnr"),
+    ("b4", "both", "The Prince", "cnr"),
+]
+DINO_LABELS = ["supported", "supported", "partially", "supported", "not_supported"]
+DARIS_LABELS = ["supported", "supported", "not_supported", "partially", "not_supported"]
+
+
+def labelled_files(tmp_path: Path) -> dict[str, list[dict[str, Any]]]:
+    """Both labellers' files: 5 shared claims (two disagreements, b2 and b3) and one own each."""
     dino, daris = tmp_path / "claims_dino.xlsx", tmp_path / "claims_daris.xlsx"
-    shared = [
-        ("c1", "calibration", "The Prince", "en"),
-        ("b1", "both", "The Prince", "en"),
-        ("b2", "both", "The Prince", "en"),
-        ("b3", "both", "The Prince", "cnr"),
-        ("b4", "both", "The Prince", "cnr"),
-    ]
-    dino_labels = ["supported", "supported", "partially", "supported", "not_supported"]
-    daris_labels = ["supported", "supported", "not_supported", "partially", "not_supported"]
     write_labelled(
         dino,
-        [(*row, label) for row, label in zip(shared, dino_labels, strict=True)]
+        [(*row, label) for row, label in zip(SHARED, DINO_LABELS, strict=True)]
         + [("o1", "dino", "The Prince", "en", "supported")],
     )
     write_labelled(
         daris,
-        [(*row, label) for row, label in zip(shared, daris_labels, strict=True)]
+        [(*row, label) for row, label in zip(SHARED, DARIS_LABELS, strict=True)]
         + [("o2", "daris", "The Prince", "en", "partially")],
     )
+    return {"dino": faithfulness.read_labels(dino), "daris": faithfulness.read_labels(daris)}
 
-    records, agreement = faithfulness.combine(
-        {"dino": faithfulness.read_labels(dino), "daris": faithfulness.read_labels(daris)}
-    )
 
-    labels = {r["claim_id"]: r["label"] for r in records}
+def test_merge_leaves_label_final_empty_only_where_the_labellers_disagree(
+    tmp_path: Path,
+) -> None:
+    rows = faithfulness.merge_labels(labelled_files(tmp_path))
+
+    labels = {r["claim_id"]: (r["label_dino"], r["label_daris"], r["label_final"]) for r in rows}
     assert labels == {
-        "c1": "supported",
-        "b1": "supported",
-        "b2": "not_supported",  # partially / not_supported: the stricter
-        "b3": "partially",  # supported / partially
-        "b4": "not_supported",
-        "o1": "supported",
-        "o2": "partially",
+        "b1": ("supported", "supported", "supported"),
+        "b2": ("partially", "not_supported", ""),
+        "b3": ("supported", "partially", ""),
+        "b4": ("not_supported", "not_supported", "not_supported"),
+        "c1": ("supported", "supported", "supported"),
+        "o1": ("supported", "", "supported"),
+        "o2": ("", "partially", "partially"),
     }
-    both = agreement["both"]
+    by_id = {r["claim_id"]: r for r in rows}
+    assert by_id["b2"]["note_daris"] == "wrong name"
+    assert by_id["b2"]["assigned_to"] == "both"
+
+    both = faithfulness.agreement(rows)["both"]
     assert (both["claims"], both["agreed"], both["agreement"]) == (4, 2, 0.5)
     # Observed 0.5. Dino: 2 supported, 1 partially, 1 not; Daris: 1, 1, 2. By chance
     # 2/4*1/4 + 1/4*1/4 + 1/4*2/4 = 0.3125, so kappa = (0.5 - 0.3125) / (1 - 0.3125) = 0.2727.
     assert both["cohen_kappa"] == 0.2727
-    assert [d["claim_id"] for d in both["disagreements"]] == ["b2", "b3"]
-    assert both["disagreements"][0] | {"claim": ""} == {
-        "claim_id": "b2",
-        "claim": "",
-        "dino": "partially",
-        "daris": "not_supported",
-    }
-    assert agreement["calibration"]["agreed"] == 1
-    assert faithfulness.score(records)["all"]["claims"] == 7
+    assert [(d["claim_id"], d["dino"], d["daris"]) for d in both["disagreements"]] == [
+        ("b2", "partially", "not_supported"),
+        ("b3", "supported", "partially"),
+    ]
+    assert faithfulness.agreement(rows)["calibration"]["agreed"] == 1
+
+
+def test_score_refuses_an_empty_label_final(tmp_path: Path) -> None:
+    rows = faithfulness.merge_labels(labelled_files(tmp_path))
+    faithfulness.write_labels_csv(tmp_path / "labels.csv", rows)
+
+    with pytest.raises(
+        faithfulness.EvalError, match="labels.csv: 2 claims have no label_final: b2, b3"
+    ):
+        faithfulness.read_labels_csv(tmp_path / "labels.csv")
+
+
+def fill_label_final(path: Path, finals: dict[str, str], *, delimiter: str = ",") -> None:
+    """labels.csv after the joint check, as Excel may save it (here with `delimiter`)."""
+    with path.open(encoding="utf-8-sig", newline="") as file:
+        rows = list(csv.DictReader(file))
+    for row in rows:
+        row["label_final"] = finals.get(row["claim_id"], row["label_final"])
+    with path.open("w", encoding="utf-8-sig", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]), delimiter=delimiter)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+@pytest.mark.parametrize("delimiter", [",", ";"])
+def test_score_uses_label_final_and_the_stricter_label_as_a_lower_bound(
+    tmp_path: Path, delimiter: str
+) -> None:
+    faithfulness.write_labels_csv(
+        tmp_path / "labels.csv", faithfulness.merge_labels(labelled_files(tmp_path))
+    )
+    # After the joint check: b2 is partially, b3 supported.
+    fill_label_final(
+        tmp_path / "labels.csv", {"b2": "Partially", "b3": "supported"}, delimiter=delimiter
+    )
+
+    assert faithfulness.main(["score", "--claims-dir", str(tmp_path)]) == 0
+
+    result = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
+    final, stricter = result["all"], result["stricter_label"]["all"]
+    # Final: c1 b1 b3 o1 supported, b2 o2 partially, b4 not supported.
+    assert (final["claims"], final["supported"], final["partially"]) == (7, 4, 2)
+    assert final["faithfulness"] == round(4 / 7, 4)
+    # Stricter: b2 not supported, b3 partially.
+    assert (stricter["supported"], stricter["partially"], stricter["not_supported"]) == (3, 2, 2)
+    assert stricter["faithfulness"] == round(3 / 7, 4)
+    assert "not_supported_claims" not in stricter
+    assert [c["claim_id"] for c in final["not_supported_claims"]] == ["b4"]
+    assert result["agreement"]["both"]["cohen_kappa"] == 0.2727
+
+
+def test_merge_does_not_overwrite_labels_csv_without_force(tmp_path: Path) -> None:
+    labelled_files(tmp_path)
+    (tmp_path / "labels.csv").write_text("label_final written by hand", encoding="utf-8")
+
+    assert faithfulness.main(["merge", "--claims-dir", str(tmp_path)]) == 1
+    assert (tmp_path / "labels.csv").read_text(encoding="utf-8") == "label_final written by hand"
+    assert faithfulness.main(["merge", "--claims-dir", str(tmp_path), "--force"]) == 0
+    rows = list(csv.DictReader((tmp_path / "labels.csv").open(encoding="utf-8-sig")))
+    assert len(rows) == 7
 
 
 def test_a_shared_claim_missing_from_one_file_is_an_error(tmp_path: Path) -> None:
@@ -237,7 +305,7 @@ def test_a_shared_claim_missing_from_one_file_is_an_error(tmp_path: Path) -> Non
     write_labelled(daris, [("o1", "daris", "The Prince", "en", "supported")])
 
     with pytest.raises(faithfulness.EvalError, match="b1 \\(both\\) is only in one file"):
-        faithfulness.combine(
+        faithfulness.merge_labels(
             {"dino": faithfulness.read_labels(dino), "daris": faithfulness.read_labels(daris)}
         )
 

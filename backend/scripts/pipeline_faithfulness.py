@@ -2,7 +2,8 @@
 
     cd backend
     python scripts/pipeline_faithfulness.py export --embed-base-url http://localhost:11434/v1
-    python scripts/pipeline_faithfulness.py score                     # after the labelling
+    python scripts/pipeline_faithfulness.py merge                     # after the labelling
+    python scripts/pipeline_faithfulness.py score                     # after label_final
 
 export logs in to the application (BASE_URL, default the Railway address in docs/deploy.md) with
 EVAL_EMAIL and EVAL_PASSWORD from the environment, and registers that account if it does not
@@ -26,12 +27,17 @@ claims.csv (all 150 claims and who labels them), summaries/<book>-<language>.md 
 summaries), meta.json (the summaries' ids, the model, the sample and the division) and cost.json
 (GET /books/{id}/usage of every book).
 
-score reads both labelled files and prints and writes results.json: per book and language the
-number of claims, supported, partially, not_supported, the faithfulness rate (supported ÷
-labelled claims, and with "partially" counted as half) and the claims that are not supported;
-and the agreement of the two labellers on the 20 claims both labelled alone (share of equal
-labels, Cohen's kappa, the disagreements). A claim with two different labels counts with the
-stricter one. An empty or unknown label is an error that lists the claim_ids.
+merge reads both labelled files and writes labels.csv: one row per claim with label_dino,
+label_daris and label_final, which is the label when one labeller labelled the claim or both gave
+the same one, and empty where they disagree. Those are checked together and written by hand.
+
+score reads labels.csv (an empty or unknown label_final is an error that lists the claim_ids)
+and prints and writes results.json: per book and language the number of claims, supported,
+partially, not_supported, the faithfulness rate (supported ÷ labelled claims, and with
+"partially" counted as half) and the claims that are not supported; the same rates with the
+stricter of the two labels instead of label_final (a lower bound); and the agreement of the two
+labellers on the 20 claims both labelled alone (share of equal labels, Cohen's kappa, the
+disagreements).
 
 The password is only read from the environment and never written anywhere. Never run by the
 tests or CI.
@@ -103,6 +109,12 @@ PASSAGE_COLUMNS = tuple(
 # label and note right after the claim, so the labeller does not scroll past the passages.
 COLUMNS = (*CLAIM_COLUMNS, "label", "note", *PASSAGE_COLUMNS)
 CSV_COLUMNS = (*CLAIM_COLUMNS, *PASSAGE_COLUMNS)
+LABELS_COLUMNS = (
+    *CLAIM_COLUMNS,
+    *(f"label_{labeller}" for labeller in LABELLERS),
+    "label_final",
+    *(f"note_{labeller}" for labeller in LABELLERS),
+)
 
 
 def instructions(labeller: str) -> tuple[str, ...]:
@@ -134,8 +146,9 @@ def instructions(labeller: str) -> tuple[str, ...]:
         "the claim (bge-m3), as help. They are not proof: when they do not settle the claim, open",
         "the chapter in the reader of the application (chapter_position) or search the book.",
         "",
-        "When both files are labelled: python scripts/pipeline_faithfulness.py score",
-        "A claim with two different labels counts with the stricter one; results.json lists them.",
+        "When both files are labelled: python scripts/pipeline_faithfulness.py merge. It writes",
+        "labels.csv with both labels and label_final, which is empty where you disagree: check",
+        "those together, write label_final by hand (save as CSV UTF-8), then run score.",
     )
 
 
@@ -518,6 +531,13 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
 # ---------------------------------------------------------------- score
 
 
+def normalise_label(value: Any) -> str:
+    """A label as typed, in the form of LABELS ("Not supported" -> "not_supported"); "" if
+    empty."""
+    label = str(value or "").strip().lower().replace(" ", "_")
+    return {"partially_supported": "partially"}.get(label, label)
+
+
 def read_labels(path: Path) -> list[dict[str, Any]]:
     """The rows of the sheet "claims" as dicts by column name, labels normalised. An error lists
     the claim_ids with an empty or unknown label."""
@@ -536,8 +556,7 @@ def read_labels(path: Path) -> list[dict[str, Any]]:
         record = dict(zip(header, values, strict=False))
         if not record.get("claim_id"):
             continue  # an empty row at the end
-        label = str(record.get("label") or "").strip().lower().replace(" ", "_")
-        label = {"partially_supported": "partially"}.get(label, label)
+        label = normalise_label(record.get("label"))
         if not label:
             empty.append(str(record["claim_id"]))
         elif label not in LABELS:
@@ -554,6 +573,82 @@ def read_labels(path: Path) -> list[dict[str, Any]]:
     return records
 
 
+def merge_labels(labelled: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """One row of labels.csv per claim, by claim_id: label_<labeller> and note_<labeller> of
+    every labeller who labelled it, and label_final: the label when one labeller labelled the
+    claim or both gave the same one, empty when they disagree. The empty ones are written by
+    hand after the joint check."""
+    by_claim: dict[str, dict[str, dict[str, Any]]] = {}
+    for labeller, records in labelled.items():
+        for record in records:
+            by_claim.setdefault(str(record["claim_id"]), {})[labeller] = record
+    rows: list[dict[str, Any]] = []
+    problems: list[str] = []
+    for claim_id, records in sorted(by_claim.items()):
+        first = next(iter(records.values()))
+        if first["assigned_to"] in SHARED and len(records) != len(labelled):
+            problems.append(f"{claim_id} ({first['assigned_to']}) is only in one file")
+            continue
+        labels = {record["label"] for record in records.values()}
+        row = {name: first.get(name) for name in CLAIM_COLUMNS}
+        for labeller in LABELLERS:
+            record = records.get(labeller, {})
+            row[f"label_{labeller}"] = record.get("label", "")
+            row[f"note_{labeller}"] = record.get("note") or ""
+        row["label_final"] = labels.pop() if len(labels) == 1 else ""
+        rows.append(row)
+    if problems:
+        raise EvalError("; ".join(problems))
+    return rows
+
+
+def write_labels_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+    """labels.csv, UTF-8 with a BOM, so Excel shows č, ć, š, ž, đ."""
+    with path.open("w", encoding="utf-8-sig", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=LABELS_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def read_labels_csv(path: Path) -> list[dict[str, Any]]:
+    """The rows of labels.csv, labels normalised. Excel may save it with ";" between the
+    columns; it must be saved as "CSV UTF-8". An error lists the claim_ids without a valid
+    label_final."""
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise EvalError(f'{path.name} is not UTF-8: save it in Excel as "CSV UTF-8"') from error
+    header = text.split("\n", 1)[0]
+    delimiter = ";" if header.count(";") > header.count(",") else ","
+    rows = [row for row in csv.DictReader(text.splitlines(), delimiter=delimiter)]
+    missing = [name for name in LABELS_COLUMNS if rows and name not in rows[0]]
+    if missing or not rows:
+        raise EvalError(f"{path.name}: no rows, or no column {', '.join(missing)}")
+    empty: list[str] = []
+    unknown: list[str] = []
+    for row in rows:
+        for name in (*(f"label_{labeller}" for labeller in LABELLERS), "label_final"):
+            row[name] = normalise_label(row[name])
+        if not row["label_final"]:
+            empty.append(row["claim_id"])
+        elif row["label_final"] not in LABELS:
+            unknown.append(f"{row['claim_id']} ({row['label_final']!r})")
+    problems = []
+    if empty:
+        problems.append(f"{len(empty)} claims have no label_final: {', '.join(empty)}")
+    if unknown:
+        problems.append(f"unknown label_final ({', '.join(LABELS)}): {', '.join(unknown)}")
+    if problems:
+        raise EvalError(f"{path.name}: " + "; ".join(problems))
+    return rows
+
+
+def stricter_label(row: dict[str, Any]) -> str:
+    """The stricter of the labellers' labels of a claim (its only label if one labelled it)."""
+    labels = [row[f"label_{labeller}"] for labeller in LABELLERS if row[f"label_{labeller}"]]
+    return max(labels, key=LABELS.index)
+
+
 def cohen_kappa(pairs: list[tuple[str, str]]) -> float | None:
     """Agreement of two labellers beyond chance; None when it is undefined (no pairs, or both
     used one and the same label for everything)."""
@@ -568,52 +663,32 @@ def cohen_kappa(pairs: list[tuple[str, str]]) -> float | None:
     return None if expected == 1 else round((observed - expected) / (1 - expected), 4)
 
 
-def combine(
-    labelled: dict[str, list[dict[str, Any]]],
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """One record per claim from the labellers' files, and the agreement on the claims both
-    labelled. A claim with two different labels gets the stricter one."""
-    by_claim: dict[str, dict[str, dict[str, Any]]] = {}
-    for labeller, records in labelled.items():
-        for record in records:
-            by_claim.setdefault(str(record["claim_id"]), {})[labeller] = record
-    records: list[dict[str, Any]] = []
-    pairs: dict[str, list[tuple[str, dict[str, dict[str, Any]]]]] = {role: [] for role in SHARED}
-    problems: list[str] = []
-    for claim_id, rows in sorted(by_claim.items()):
-        first = next(iter(rows.values()))
-        if first["assigned_to"] in SHARED:
-            if len(rows) != len(labelled):
-                problems.append(f"{claim_id} ({first['assigned_to']}) is only in one file")
-                continue
-            labels = [row["label"] for row in rows.values()]
-            notes = [f"{name}: {row['note']}" for name, row in rows.items() if row.get("note")]
-            records.append(
-                first | {"label": max(labels, key=LABELS.index), "note": "; ".join(notes)}
-            )
-            pairs[first["assigned_to"]].append((claim_id, rows))
-        else:
-            records.append(first)
-    if problems:
-        raise EvalError("; ".join(problems))
-
-    agreement: dict[str, Any] = {}
-    for role, items in pairs.items():
-        label_pairs = [tuple(row["label"] for row in rows.values()) for _, rows in items]
-        agreed = sum(a == b for a, b in label_pairs)
-        agreement[role] = {
-            "claims": len(items),
+def agreement(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Agreement of the labellers on the calibration claims and on the claims both labelled
+    alone ("both": the measure of agreement; calibration was discussed)."""
+    first, second = LABELLERS
+    result: dict[str, Any] = {}
+    for role in SHARED:
+        shared = [row for row in rows if row["assigned_to"] == role]
+        pairs = [(row[f"label_{first}"], row[f"label_{second}"]) for row in shared]
+        agreed = sum(a == b for a, b in pairs)
+        result[role] = {
+            "claims": len(shared),
             "agreed": agreed,
-            "agreement": round(agreed / len(items), 4) if items else None,
-            "cohen_kappa": cohen_kappa(label_pairs),  # type: ignore[arg-type]
+            "agreement": round(agreed / len(shared), 4) if shared else None,
+            "cohen_kappa": cohen_kappa(pairs),
             "disagreements": [
-                {"claim_id": claim_id, "claim": next(iter(rows.values()))["claim"]}
-                | {name: row["label"] for name, row in rows.items()}
-                for claim_id, rows in items
-                if len({row["label"] for row in rows.values()}) > 1
+                {
+                    "claim_id": row["claim_id"],
+                    "claim": row["claim"],
+                    first: row[f"label_{first}"],
+                    second: row[f"label_{second}"],
+                }
+                for row in shared
+                if row[f"label_{first}"] != row[f"label_{second}"]
             ],
         }
-    return records, agreement
+    return result
 
 
 def score(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -668,6 +743,8 @@ def print_score(result: dict[str, Any]) -> None:
     for language, row in result["by_language"].items():
         print(line(f"all ({language})", row))
     print(line("all", result["all"]))
+    if "stricter_label" in result:
+        print(line("all, stricter label", result["stricter_label"]["all"]))
     for role, row in result.get("agreement", {}).items():
         print(
             f"agreement on {role}: {row['agreed']}/{row['claims']}, "
@@ -797,14 +874,50 @@ def export(args: argparse.Namespace) -> int:
     return 0
 
 
-def score_command(args: argparse.Namespace) -> int:
+def merge_command(args: argparse.Namespace) -> int:
     files = {labeller: args.claims_dir / f"claims_{labeller}.xlsx" for labeller in LABELLERS}
-    records, agreement = combine({name: read_labels(path) for name, path in files.items()})
-    result = score(records) | {"agreement": agreement}
+    path = args.claims_dir / "labels.csv"
+    if path.exists() and not args.force:
+        raise EvalError(f"{path} exists and may hold label_final written by hand; --force")
+    rows = merge_labels({name: read_labels(file) for name, file in files.items()})
+    write_labels_csv(path, rows)
+    for role, row in agreement(rows).items():
+        print(
+            f"agreement on {role}: {row['agreed']}/{row['claims']}, "
+            f"Cohen's kappa {row['cohen_kappa']}"
+        )
+    open_rows = [row["claim_id"] for row in rows if not row["label_final"]]
+    print(f"written: {path} ({len(rows)} claims)")
+    if open_rows:
+        print(
+            f"label_final is empty for {len(open_rows)} disagreements; check them together and "
+            f"write it by hand: {', '.join(open_rows)}"
+        )
+    return 0
+
+
+def score_command(args: argparse.Namespace) -> int:
+    rows = read_labels_csv(args.claims_dir / "labels.csv")
+
+    def notes(row: dict[str, Any]) -> str:
+        return "; ".join(
+            f"{name}: {row[f'note_{name}']}" for name in LABELLERS if row[f"note_{name}"]
+        )
+
+    final = [row | {"label": row["label_final"], "note": notes(row)} for row in rows]
+    stricter = score([row | {"label": stricter_label(row)} for row in rows])
+    for group in (*stricter["by_book_and_language"], *stricter["by_language"].values()):
+        group.pop("not_supported_claims")
+    stricter["all"].pop("not_supported_claims")
+    result = score(final) | {"stricter_label": stricter, "agreement": agreement(rows)}
     print_score(result)
     path = args.claims_dir / "results.json"
-    saved = {"date": datetime.now().isoformat(timespec="seconds")}
-    write_json(path, saved | {"files": [p.name for p in files.values()]} | result)
+    saved = {"date": datetime.now().isoformat(timespec="seconds"), "file": "labels.csv"}
+    saved["stricter_label_note"] = (
+        "the same rates with the stricter of the two labels of every claim both labelled, "
+        "instead of label_final: a lower bound"
+    )
+    write_json(path, saved | result)
     print(f"\nwritten: {path}")
     return 0
 
@@ -826,7 +939,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     export_parser.add_argument("--embed-timeout", type=float, default=300)
 
-    score_parser = commands.add_parser("score", help="results.json from the labelled claims")
+    merge_parser = commands.add_parser("merge", help="labels.csv from the two labelled files")
+    merge_parser.add_argument("--claims-dir", type=Path, default=REPORT_DIR)
+    merge_parser.add_argument("--force", action="store_true", help="overwrite labels.csv")
+
+    score_parser = commands.add_parser("score", help="results.json from labels.csv")
     score_parser.add_argument("--claims-dir", type=Path, default=REPORT_DIR)
     args = parser.parse_args(argv)
     if args.command == "export" and args.embed_base_url is None:
@@ -839,7 +956,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     try:
-        return export(args) if args.command == "export" else score_command(args)
+        command = {"export": export, "merge": merge_command, "score": score_command}
+        return command[args.command](args)
     except EvalError as error:
         print(f"ERROR: {error}")
         return 1

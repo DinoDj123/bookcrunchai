@@ -322,6 +322,9 @@ developer's own Compose stack, which keeps running.
      proxy:
        ports: !override
          - "8097:80"
+       environment:
+         # Behind a Cloudflare tunnel: the visitor's address as Cloudflare itself reports it.
+         CLIENT_IP_HEADER: CF-Connecting-IP
      postgres:
        ports: !reset []
        healthcheck:
@@ -331,8 +334,10 @@ developer's own Compose stack, which keeps running.
        ports: !reset []
    ```
 
-3. In PowerShell, in the repository on the current `main`, with its `.env`. `<folder>` is the
-   folder from step 2:
+3. In PowerShell, in the repository on the current `main`, with its `.env`. For a copy that is
+   reached through a tunnel, `.env` has `ENVIRONMENT=production` and a new random `JWT_SECRET`
+   (Variables above): the session cookie is then Secure, and nobody can sign a session with the
+   secret of `.env.example`. `<folder>` is the folder from step 2:
 
    ```powershell
    $o = "<folder>\docker-compose.restore.yml"
@@ -344,6 +349,26 @@ developer's own Compose stack, which keeps running.
 
    The application is then at <http://localhost:8097>. The database of a new project is empty, so
    the schema is not emptied first; to restore again, remove the project (below) and start over.
+
+4. A public address for it, with a Cloudflare quick tunnel (`cloudflared`, no account needed). It
+   prints an `https://<words>.trycloudflare.com` address, which lasts until the command is stopped
+   and is a new one at every start:
+
+   ```powershell
+   cloudflared tunnel --url http://localhost:8097
+   ```
+
+   Tried on 08.12.2026 with `cloudflared` 2026.12.0, in a browser, with fake models: without a
+   session the address ends on the log-in page; registering, logging out and in again; the demo
+   library and the four summaries of a demo book; the reader from a key idea and from the
+   contents; a reload that keeps the session; an upload, its summary, a question and its citation
+   in the reader. The cookie is Secure and httpOnly on the tunnel's host name, `http://` is
+   redirected to `https://`, and an API request took about 140 ms (25 ms on localhost). The API
+   sees the visitor's own address, so the rate limits count per visitor. `CLIENT_IP_HEADER` in
+   step 2 is what makes that address trustworthy: with the default header (`X-Forwarded-For`) a
+   visitor can send any address and so avoid the limits on registering and logging in, while
+   Cloudflare refuses a request that brings its own `CF-Connecting-IP` (403). The same `.env`
+   also works on `http://localhost:8097` in Chromium, although the cookie is Secure.
 
 These four commands took 29 seconds, with the images already in Docker's build cache; copying the
 dump took 6 seconds from the volume and 22 seconds with `pg_dump`. The first build of the images
@@ -361,8 +386,8 @@ on a machine was not measured: build them the day before (the same `docker compo
 - **The book files are not in the dump.** Every book in the dump of 08.12 is already chunked, so
   nothing reads them: a failed book that is retried continues from its stored chunks (tried, with
   fake notes). Only a book that failed before it was parsed would need its file.
-- **Not tried:** a tunnel in front of port 8097 (for example Cloudflare Tunnel), and logging in
-  with an account from the dump.
+- **Not tried:** logging in with an account from the dump, a file near the 50 MB upload limit
+  through the tunnel, and more than one visitor at a time.
 
 Removing it, always with `-p bookcrunch-restore`: without the project name the same command
 removes the developer's own stack and its volumes.

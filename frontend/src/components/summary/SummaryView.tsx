@@ -50,9 +50,12 @@ export function SummaryView({ bookId, summary }: { bookId: string; summary: Summ
       </section>
 
       {summary.key_ideas.length > 0 && (
+        // Beside the text the panel stays at the top of the window while the page scrolls. It is
+        // never taller than the window then, and scrolls by itself: a list longer than the
+        // window would otherwise show its end only when the page reaches the end of the summary.
         <aside
           aria-labelledby="summary-key-ideas"
-          className="bg-surface flex h-fit flex-col gap-3 rounded-lg p-4 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1"
+          className="bg-surface flex h-fit flex-col gap-3 rounded-lg p-4 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto"
         >
           <h2 id="summary-key-ideas" className="text-base font-semibold">
             Key ideas

@@ -69,9 +69,11 @@ REPO = BACKEND.parent
 BOOKS_DIR = BACKEND / "tests" / "fixtures" / "books"
 REPORT_DIR = REPO / "docs" / "reports" / "faithfulness"
 DEFAULT_BASE_URL = "https://proxy-production-43ff3358.up.railway.app"  # docs/deploy.md
-# The API does not return the model of a summary; this is LLM_MODEL_STRONG on Railway as
-# docs/deploy.md gives it. --summary-model overrides it when the deployment uses another one.
+# The API does not return the models; these are LLM_MODEL_STRONG (summaries) and LLM_MODEL_FAST
+# (chapter notes) on Railway as docs/deploy.md gives them, checked in the Railway database for
+# the 12 demo summaries on 08.12.2026. --summary-model and --notes-model override them.
 SUMMARY_MODEL = "google/gemma-4-31b-it"
+NOTES_MODEL = "google/gemma-4-26b-a4b-it"
 
 # Title in the demo library -> file in tests/fixtures/books/ (the same books, app/worker/demo_seed).
 BOOKS = {
@@ -829,8 +831,9 @@ def export(args: argparse.Namespace) -> int:
             "account": email,
             "length": LENGTH,
             "summary_model": args.summary_model,
-            "summary_model_source": "LLM_MODEL_STRONG on Railway as docs/deploy.md gives it; "
-            "the API does not return the model of a summary",
+            "notes_model": args.notes_model,
+            "models_source": "LLM_MODEL_STRONG (summaries) and LLM_MODEL_FAST (chapter notes) "
+            "on Railway as docs/deploy.md gives them; the API does not return the models",
             "seed": args.seed,
             "sample_per_book_and_language": args.sample,
             "passages": passages_from,
@@ -934,6 +937,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     export_parser.add_argument("--sample", type=int, default=SAMPLE_SIZE)
     export_parser.add_argument("--seed", type=int, default=SEED)
     export_parser.add_argument("--summary-model", default=SUMMARY_MODEL)
+    export_parser.add_argument("--notes-model", default=NOTES_MODEL)
     export_parser.add_argument("--no-passages", action="store_true")
     export_parser.add_argument("--embed-base-url", default=None, help="default: LLM_BASE_URL")
     export_parser.add_argument(

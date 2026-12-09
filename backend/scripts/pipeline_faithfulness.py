@@ -29,7 +29,9 @@ summaries), meta.json (the summaries' ids, the model, the sample and the divisio
 
 merge reads both labelled files and writes labels.csv: one row per claim with label_dino,
 label_daris and label_final, which is the label when one labeller labelled the claim or both gave
-the same one, and empty where they disagree. Those are checked together and written by hand.
+the same one, and empty where they disagree on a "both" claim and for the calibration claims
+(those may stay unlabelled in the files: they are decided at the joint session). The empty ones
+are checked together and written by hand.
 
 score reads labels.csv (an empty or unknown label_final is an error that lists the claim_ids)
 and prints and writes results.json: per book and language the number of claims, supported,
@@ -543,7 +545,8 @@ def normalise_label(value: Any) -> str:
 
 def read_labels(path: Path) -> list[dict[str, Any]]:
     """The rows of the sheet "claims" as dicts by column name, labels normalised. An error lists
-    the claim_ids with an empty or unknown label."""
+    the claim_ids with an empty or unknown label; only a calibration claim may stay empty (it is
+    decided at the joint session)."""
     from openpyxl import load_workbook
 
     sheet = load_workbook(path, read_only=True, data_only=True)["claims"]
@@ -561,7 +564,8 @@ def read_labels(path: Path) -> list[dict[str, Any]]:
             continue  # an empty row at the end
         label = normalise_label(record.get("label"))
         if not label:
-            empty.append(str(record["claim_id"]))
+            if record.get("assigned_to") != "calibration":
+                empty.append(str(record["claim_id"]))
         elif label not in LABELS:
             unknown.append(f"{record['claim_id']} ({record['label']!r})")
         record["label"] = label
@@ -579,8 +583,8 @@ def read_labels(path: Path) -> list[dict[str, Any]]:
 def merge_labels(labelled: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """One row of labels.csv per claim, by claim_id: label_<labeller> and note_<labeller> of
     every labeller who labelled it, and label_final: the label when one labeller labelled the
-    claim or both gave the same one, empty when they disagree. The empty ones are written by
-    hand after the joint check."""
+    claim or both gave the same one, empty when they disagree and for every calibration claim.
+    The empty ones are written by hand after the joint check."""
     by_claim: dict[str, dict[str, dict[str, Any]]] = {}
     for labeller, records in labelled.items():
         for record in records:
@@ -598,7 +602,8 @@ def merge_labels(labelled: dict[str, list[dict[str, Any]]]) -> list[dict[str, An
             record = records.get(labeller, {})
             row[f"label_{labeller}"] = record.get("label", "")
             row[f"note_{labeller}"] = record.get("note") or ""
-        row["label_final"] = labels.pop() if len(labels) == 1 else ""
+        decided = len(labels) == 1 and first["assigned_to"] != "calibration"
+        row["label_final"] = labels.pop() if decided else ""
         rows.append(row)
     if problems:
         raise EvalError("; ".join(problems))
@@ -647,9 +652,10 @@ def read_labels_csv(path: Path) -> list[dict[str, Any]]:
 
 
 def stricter_label(row: dict[str, Any]) -> str:
-    """The stricter of the labellers' labels of a claim (its only label if one labelled it)."""
+    """The stricter of the labellers' labels of a claim (its only label if one labelled it;
+    label_final if nobody did, as for calibration claims decided together)."""
     labels = [row[f"label_{labeller}"] for labeller in LABELLERS if row[f"label_{labeller}"]]
-    return max(labels, key=LABELS.index)
+    return max(labels, key=LABELS.index) if labels else row["label_final"]
 
 
 def cohen_kappa(pairs: list[tuple[str, str]]) -> float | None:
@@ -668,11 +674,16 @@ def cohen_kappa(pairs: list[tuple[str, str]]) -> float | None:
 
 def agreement(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Agreement of the labellers on the calibration claims and on the claims both labelled
-    alone ("both": the measure of agreement; calibration was discussed)."""
+    alone ("both": the measure of agreement; calibration was discussed). Only claims both
+    labelled count: calibration claims left for the joint session give no pairs."""
     first, second = LABELLERS
     result: dict[str, Any] = {}
     for role in SHARED:
-        shared = [row for row in rows if row["assigned_to"] == role]
+        shared = [
+            row
+            for row in rows
+            if row["assigned_to"] == role and row[f"label_{first}"] and row[f"label_{second}"]
+        ]
         pairs = [(row[f"label_{first}"], row[f"label_{second}"]) for row in shared]
         agreed = sum(a == b for a, b in pairs)
         result[role] = {
@@ -749,6 +760,8 @@ def print_score(result: dict[str, Any]) -> None:
     if "stricter_label" in result:
         print(line("all, stricter label", result["stricter_label"]["all"]))
     for role, row in result.get("agreement", {}).items():
+        if not row["claims"]:
+            continue  # calibration decided together, not labelled alone
         print(
             f"agreement on {role}: {row['agreed']}/{row['claims']}, "
             f"Cohen's kappa {row['cohen_kappa']}"
@@ -887,16 +900,17 @@ def merge_command(args: argparse.Namespace) -> int:
     rows = merge_labels({name: read_labels(file) for name, file in files.items()})
     write_labels_csv(path, rows)
     for role, row in agreement(rows).items():
-        print(
-            f"agreement on {role}: {row['agreed']}/{row['claims']}, "
-            f"Cohen's kappa {row['cohen_kappa']}"
-        )
+        if row["claims"]:
+            print(
+                f"agreement on {role}: {row['agreed']}/{row['claims']}, "
+                f"Cohen's kappa {row['cohen_kappa']}"
+            )
     open_rows = [row["claim_id"] for row in rows if not row["label_final"]]
     print(f"written: {path} ({len(rows)} claims)")
     if open_rows:
         print(
-            f"label_final is empty for {len(open_rows)} disagreements; check them together and "
-            f"write it by hand: {', '.join(open_rows)}"
+            f"label_final is empty for {len(open_rows)} claims (calibration and disagreements); "
+            f"check them together and write it by hand: {', '.join(open_rows)}"
         )
     return 0
 

@@ -188,12 +188,14 @@ SHARED = [
     ("b3", "both", "The Prince", "cnr"),
     ("b4", "both", "The Prince", "cnr"),
 ]
-DINO_LABELS = ["supported", "supported", "partially", "supported", "not_supported"]
-DARIS_LABELS = ["supported", "supported", "not_supported", "partially", "not_supported"]
+# c1 is left empty by both: calibration claims are decided at the joint session.
+DINO_LABELS = [None, "supported", "partially", "supported", "not_supported"]
+DARIS_LABELS = [None, "supported", "not_supported", "partially", "not_supported"]
 
 
 def labelled_files(tmp_path: Path) -> dict[str, list[dict[str, Any]]]:
-    """Both labellers' files: 5 shared claims (two disagreements, b2 and b3) and one own each."""
+    """Both labellers' files: an unlabelled calibration claim, 4 "both" claims (two
+    disagreements, b2 and b3) and one own each."""
     dino, daris = tmp_path / "claims_dino.xlsx", tmp_path / "claims_daris.xlsx"
     write_labelled(
         dino,
@@ -208,7 +210,7 @@ def labelled_files(tmp_path: Path) -> dict[str, list[dict[str, Any]]]:
     return {"dino": faithfulness.read_labels(dino), "daris": faithfulness.read_labels(daris)}
 
 
-def test_merge_leaves_label_final_empty_only_where_the_labellers_disagree(
+def test_merge_leaves_label_final_empty_for_disagreements_and_calibration(
     tmp_path: Path,
 ) -> None:
     rows = faithfulness.merge_labels(labelled_files(tmp_path))
@@ -219,7 +221,7 @@ def test_merge_leaves_label_final_empty_only_where_the_labellers_disagree(
         "b2": ("partially", "not_supported", ""),
         "b3": ("supported", "partially", ""),
         "b4": ("not_supported", "not_supported", "not_supported"),
-        "c1": ("supported", "supported", "supported"),
+        "c1": ("", "", ""),
         "o1": ("supported", "", "supported"),
         "o2": ("", "partially", "partially"),
     }
@@ -236,7 +238,30 @@ def test_merge_leaves_label_final_empty_only_where_the_labellers_disagree(
         ("b2", "partially", "not_supported"),
         ("b3", "supported", "partially"),
     ]
-    assert faithfulness.agreement(rows)["calibration"]["agreed"] == 1
+    calibration = faithfulness.agreement(rows)["calibration"]
+    assert (calibration["claims"], calibration["agreement"], calibration["cohen_kappa"]) == (
+        0,
+        None,
+        None,
+    )
+
+
+def test_a_calibration_claim_labelled_alike_by_both_is_still_left_for_the_joint_session(
+    tmp_path: Path,
+) -> None:
+    dino, daris = tmp_path / "claims_dino.xlsx", tmp_path / "claims_daris.xlsx"
+    write_labelled(dino, [("c1", "calibration", "The Prince", "en", "supported")])
+    write_labelled(daris, [("c1", "calibration", "The Prince", "en", "supported")])
+
+    (row,) = faithfulness.merge_labels(
+        {"dino": faithfulness.read_labels(dino), "daris": faithfulness.read_labels(daris)}
+    )
+
+    assert (row["label_dino"], row["label_daris"], row["label_final"]) == (
+        "supported",
+        "supported",
+        "",
+    )
 
 
 def test_score_refuses_an_empty_label_final(tmp_path: Path) -> None:
@@ -244,7 +269,7 @@ def test_score_refuses_an_empty_label_final(tmp_path: Path) -> None:
     faithfulness.write_labels_csv(tmp_path / "labels.csv", rows)
 
     with pytest.raises(
-        faithfulness.EvalError, match="labels.csv: 2 claims have no label_final: b2, b3"
+        faithfulness.EvalError, match="labels.csv: 3 claims have no label_final: b2, b3, c1"
     ):
         faithfulness.read_labels_csv(tmp_path / "labels.csv")
 
@@ -268,9 +293,11 @@ def test_score_uses_label_final_and_the_stricter_label_as_a_lower_bound(
     faithfulness.write_labels_csv(
         tmp_path / "labels.csv", faithfulness.merge_labels(labelled_files(tmp_path))
     )
-    # After the joint check: b2 is partially, b3 supported.
+    # After the joint check: c1 is supported, b2 partially, b3 supported.
     fill_label_final(
-        tmp_path / "labels.csv", {"b2": "Partially", "b3": "supported"}, delimiter=delimiter
+        tmp_path / "labels.csv",
+        {"c1": "supported", "b2": "Partially", "b3": "supported"},
+        delimiter=delimiter,
     )
 
     assert faithfulness.main(["score", "--claims-dir", str(tmp_path)]) == 0
@@ -280,7 +307,7 @@ def test_score_uses_label_final_and_the_stricter_label_as_a_lower_bound(
     # Final: c1 b1 b3 o1 supported, b2 o2 partially, b4 not supported.
     assert (final["claims"], final["supported"], final["partially"]) == (7, 4, 2)
     assert final["faithfulness"] == round(4 / 7, 4)
-    # Stricter: b2 not supported, b3 partially.
+    # Stricter: b2 not supported, b3 partially; c1, labelled by nobody alone, keeps label_final.
     assert (stricter["supported"], stricter["partially"], stricter["not_supported"]) == (3, 2, 2)
     assert stricter["faithfulness"] == round(3 / 7, 4)
     assert "not_supported_claims" not in stricter
@@ -378,7 +405,8 @@ def test_exported_files_have_empty_labels_a_drop_down_instructions_and_the_csv(
     (validation,) = sheet.data_validations.dataValidation
     assert validation.formula1 == '"supported,partially,not_supported"'
     assert "instructions" in workbook.sheetnames
-    with pytest.raises(faithfulness.EvalError, match="2 claims have no label"):
+    # The empty calibration claim is allowed (decided together), the empty own one is not.
+    with pytest.raises(faithfulness.EvalError, match="1 claims have no label: the-prince-en-001"):
         faithfulness.read_labels(path)
 
     with (tmp_path / "claims.csv").open(encoding="utf-8-sig", newline="") as file:

@@ -1,0 +1,221 @@
+{
+  "date": "2026-12-10T00:10:27",
+  "file": "labels.csv",
+  "stricter_label_note": "the same rates with the stricter of the two labels of every claim both labelled, instead of label_final: a lower bound",
+  "by_book_and_language": [
+    {
+      "book": "Meditations",
+      "language": "cnr",
+      "claims": 25,
+      "supported": 21,
+      "partially": 4,
+      "not_supported": 0,
+      "faithfulness": 0.84,
+      "faithfulness_partially_half": 0.92,
+      "not_supported_claims": []
+    },
+    {
+      "book": "Meditations",
+      "language": "en",
+      "claims": 25,
+      "supported": 23,
+      "partially": 2,
+      "not_supported": 0,
+      "faithfulness": 0.92,
+      "faithfulness_partially_half": 0.96,
+      "not_supported_claims": []
+    },
+    {
+      "book": "Pride and Prejudice",
+      "language": "cnr",
+      "claims": 25,
+      "supported": 25,
+      "partially": 0,
+      "not_supported": 0,
+      "faithfulness": 1.0,
+      "faithfulness_partially_half": 1.0,
+      "not_supported_claims": []
+    },
+    {
+      "book": "Pride and Prejudice",
+      "language": "en",
+      "claims": 25,
+      "supported": 24,
+      "partially": 1,
+      "not_supported": 0,
+      "faithfulness": 0.96,
+      "faithfulness_partially_half": 0.98,
+      "not_supported_claims": []
+    },
+    {
+      "book": "The Prince",
+      "language": "cnr",
+      "claims": 25,
+      "supported": 23,
+      "partially": 2,
+      "not_supported": 0,
+      "faithfulness": 0.92,
+      "faithfulness_partially_half": 0.96,
+      "not_supported_claims": []
+    },
+    {
+      "book": "The Prince",
+      "language": "en",
+      "claims": 25,
+      "supported": 25,
+      "partially": 0,
+      "not_supported": 0,
+      "faithfulness": 1.0,
+      "faithfulness_partially_half": 1.0,
+      "not_supported_claims": []
+    }
+  ],
+  "by_language": {
+    "cnr": {
+      "claims": 75,
+      "supported": 69,
+      "partially": 6,
+      "not_supported": 0,
+      "faithfulness": 0.92,
+      "faithfulness_partially_half": 0.96,
+      "not_supported_claims": []
+    },
+    "en": {
+      "claims": 75,
+      "supported": 72,
+      "partially": 3,
+      "not_supported": 0,
+      "faithfulness": 0.96,
+      "faithfulness_partially_half": 0.98,
+      "not_supported_claims": []
+    }
+  },
+  "all": {
+    "claims": 150,
+    "supported": 141,
+    "partially": 9,
+    "not_supported": 0,
+    "faithfulness": 0.94,
+    "faithfulness_partially_half": 0.97,
+    "not_supported_claims": []
+  },
+  "stricter_label": {
+    "by_book_and_language": [
+      {
+        "book": "Meditations",
+        "language": "cnr",
+        "claims": 25,
+        "supported": 20,
+        "partially": 5,
+        "not_supported": 0,
+        "faithfulness": 0.8,
+        "faithfulness_partially_half": 0.9
+      },
+      {
+        "book": "Meditations",
+        "language": "en",
+        "claims": 25,
+        "supported": 23,
+        "partially": 2,
+        "not_supported": 0,
+        "faithfulness": 0.92,
+        "faithfulness_partially_half": 0.96
+      },
+      {
+        "book": "Pride and Prejudice",
+        "language": "cnr",
+        "claims": 25,
+        "supported": 25,
+        "partially": 0,
+        "not_supported": 0,
+        "faithfulness": 1.0,
+        "faithfulness_partially_half": 1.0
+      },
+      {
+        "book": "Pride and Prejudice",
+        "language": "en",
+        "claims": 25,
+        "supported": 24,
+        "partially": 1,
+        "not_supported": 0,
+        "faithfulness": 0.96,
+        "faithfulness_partially_half": 0.98
+      },
+      {
+        "book": "The Prince",
+        "language": "cnr",
+        "claims": 25,
+        "supported": 23,
+        "partially": 2,
+        "not_supported": 0,
+        "faithfulness": 0.92,
+        "faithfulness_partially_half": 0.96
+      },
+      {
+        "book": "The Prince",
+        "language": "en",
+        "claims": 25,
+        "supported": 25,
+        "partially": 0,
+        "not_supported": 0,
+        "faithfulness": 1.0,
+        "faithfulness_partially_half": 1.0
+      }
+    ],
+    "by_language": {
+      "cnr": {
+        "claims": 75,
+        "supported": 68,
+        "partially": 7,
+        "not_supported": 0,
+        "faithfulness": 0.9067,
+        "faithfulness_partially_half": 0.9533
+      },
+      "en": {
+        "claims": 75,
+        "supported": 72,
+        "partially": 3,
+        "not_supported": 0,
+        "faithfulness": 0.96,
+        "faithfulness_partially_half": 0.98
+      }
+    },
+    "all": {
+      "claims": 150,
+      "supported": 140,
+      "partially": 10,
+      "not_supported": 0,
+      "faithfulness": 0.9333,
+      "faithfulness_partially_half": 0.9667
+    }
+  },
+  "agreement": {
+    "calibration": {
+      "claims": 0,
+      "agreed": 0,
+      "agreement": null,
+      "cohen_kappa": null,
+      "disagreements": []
+    },
+    "both": {
+      "claims": 20,
+      "agreed": 18,
+      "agreement": 0.9,
+      "cohen_kappa": 0.6923,
+      "disagreements": [
+        {
+          "claim_id": "meditations-cnr-064",
+          "claim": "Um je jedina stvar pod direktnom kontrolom pojedinca.",
+          "dino": "partially",
+          "daris": "supported"
+        },
+        {
+          "claim_id": "meditations-en-010",
+          "claim": "Antoninus records lessons from others in numbered sections, advising that meditating on the virtues of others provides joy.",
+          "dino": "partially",
+          "daris": "supported"
+        }
+      ]
+    }
+  }
+}

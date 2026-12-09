@@ -3,8 +3,31 @@
 Upload an EPUB or a text-based PDF, get a faithful summary (5 or 15 minutes, English or
 Montenegrin) and ask questions with answers that cite the exact passage.
 
-Four-week team project, AI-DEV 2026. Requirements, data model and API: [`docs/specification.md`](docs/specification.md).
-Parser contract between the two tracks: [`docs/contracts/parse_book.md`](docs/contracts/parse_book.md).
+Four-week team project, AI-DEV 2026, by two developers: Dino Đerekerac (Track A: parsing and the
+LLM pipeline) and Daris Velović (Track B: the platform, the interface and the deployment).
+Deployed at <https://proxy-production-43ff3358.up.railway.app>.
+
+| Document | What is in it |
+|---|---|
+| [`docs/specification.md`](docs/specification.md) | Requirements (FR-xxx), architecture, data model, API, testing strategy |
+| [`docs/contracts/parse_book.md`](docs/contracts/parse_book.md) | The parser contract between the two tracks |
+| [`docs/contracts/pipeline.md`](docs/contracts/pipeline.md) | The pipeline contract: chunking, chapter notes, embeddings, retrieval, answers |
+| [`docs/deploy.md`](docs/deploy.md) | The deployment on Railway: services, variables, troubleshooting, backups |
+| [`docs/reports/week3-qa.md`](docs/reports/week3-qa.md) | Evaluation of the answers on 30 questions about three books |
+
+## What it does
+
+- **Upload** an EPUB or a text-based PDF of up to 50 MB. The book is processed in the background
+  (parsed, cut into passages, embedded, notes written for every chapter) while its page shows the
+  stage and the progress.
+- **Read** the book: its table of contents and every chapter in a reader.
+- **Summary** of 5 or 15 minutes, in English or Montenegrin, written from the chapter notes, with
+  key ideas that link to their chapters. A summary is written once and then comes from the cache.
+- **Ask** a question about the book. The answer is written only from the 8 passages nearest to
+  the question and cites them; a citation opens the reader at the passage, with the quote marked.
+  A question the book does not answer is refused instead of answered from the model's memory.
+- **Cost** of every book: tokens and estimated cost by pipeline step, with a limit per book.
+- **Demo library:** three public-domain books, processed in advance, in every user's library.
 
 ## Architecture
 
@@ -27,8 +50,14 @@ cookie needs no cross-site configuration.
 | `backend/app/db/` | SQLAlchemy base and sessions |
 | `backend/app/worker/` | ARQ worker and pipeline tasks |
 | `backend/app/parsing/` | `parse_book()`: EPUB and PDF readers, chapter detection, and the shared contract |
+| `backend/app/pipeline/` | Chunking, chapter notes, the book summary, embeddings, retrieval and answers, with their prompts and the shared contract |
+| `backend/app/llm/` | The client of the LLM and of the embedding model: retries, the concurrency and cost limits, usage records and prices |
+| `backend/config/prices.json` | Price of every model, for the estimated cost |
+| `backend/scripts/` | The demo library, embedding of older books, and scripts that try a model or a pipeline step by hand |
 | `backend/migrations/` | Alembic migrations |
 | `frontend/` | Next.js (App Router), TypeScript, Tailwind CSS |
+| `proxy/` | The Caddy configuration |
+| `docs/` | Specification, contracts, deployment guide, reports |
 
 ## Run locally with Docker
 
@@ -47,6 +76,11 @@ docker compose run --rm api alembic upgrade head
 | http://localhost/api/v1/docs | OpenAPI documentation |
 
 Stop with `docker compose down` (add `-v` to delete the database and uploaded files).
+
+Processing a book calls the LLM and the embedding model, by default Ollama on your machine (see
+LLM below). To run everything without any model, set `BOOKCRUNCH_NOTES`, `BOOKCRUNCH_EMBEDDINGS`,
+`BOOKCRUNCH_SUMMARY` and `BOOKCRUNCH_QA` to `fake` in `.env`: notes, summaries and answers are
+then stand-ins made without a model (`.env.example` says what each fake returns).
 
 To fill the demo library (FR-015) with the three public-domain test books and all their summaries:
 `docker compose exec api python scripts/seed_demo.py --wait`. The worker processes them with the
@@ -89,7 +123,9 @@ provider is configuration only (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_FAST`,
   `host.docker.internal:11434`.
 - **Demo host:** Railway has no GPUs, so the demo uses a hosted provider of open-weight models:
   [OpenRouter](https://openrouter.ai), `LLM_BASE_URL=https://openrouter.ai/api/v1` with a key
-  (specification 5.5, [docs/deploy.md](docs/deploy.md)).
+  (specification 5.5, [docs/deploy.md](docs/deploy.md)). There the chapter notes are written by
+  `google/gemma-4-26b-a4b-it`, the summaries and the answers by `google/gemma-4-31b-it`, and the
+  embeddings come from `baai/bge-m3`.
 - Check the settings with one real call: `docker compose exec worker python scripts/llm_smoke.py`
   (add `strong` for the strong model).
 
@@ -120,17 +156,20 @@ export TEST_DATABASE_URL=postgresql+asyncpg://bookcrunch:bookcrunch@localhost:54
 pytest
 ```
 
-### End-to-end test
+### End-to-end tests
 
-One Playwright test (`frontend/e2e/happy-path.spec.ts`) walks the happy path in Chromium: register,
-log out, log in, upload *Pride and Prejudice*, wait until it is processed, generate the 5-minute
-summary, ask a question, open its citation in the chapter reader and see the quote marked.
+Playwright tests in Chromium (`frontend/e2e/`). `happy-path.spec.ts` walks the happy path:
+register, log out, log in, upload *Pride and Prejudice*, wait until it is processed, generate the
+5-minute summary, ask a question, open its citation in the chapter reader and see the quote
+marked. `ask-history-error.spec.ts` checks that an answer is shown when the earlier questions
+cannot be loaded, and `key-ideas-panel.spec.ts` that every key idea can be reached in a low
+window.
 
 ```bash
 # frontend/
 npx playwright install chromium   # once
 npm run e2e:up                    # build, migrate and start the e2e stack on http://localhost:8099
-npm run e2e                       # the test
+npm run e2e                       # the tests
 npm run e2e:down                  # remove the stack and its volumes
 ```
 
@@ -166,7 +205,7 @@ Latin script in the Montenegrin summary) is reported at the end without stopping
 and the book stay in place, to be looked at afterwards; the log-in is printed after registering.
 A summary that fails is tried once more, as a user would, and the first failure is reported.
 
-## API so far
+## API
 
 All under `/api/v1`; the full reference is the OpenAPI page at `/api/v1/docs`.
 
@@ -351,6 +390,27 @@ the plan the demo runs on. Deployed since 01.12.2026 at
 <https://proxy-production-43ff3358.up.railway.app>; what has and has not been checked there is at
 the top of the guide.
 
+## Measured on the deployed application
+
+On Railway, with the models named under LLM. The times of processing and of the summaries and the
+costs are from the `jobs` and `llm_usage` tables for the three demo books, processed on
+08.12.2026. The answers were timed on 09.12.2026: the 30 questions of
+`backend/tests/fixtures/qa/questions.json`, asked one at a time, the whole request as seen from a
+developer's machine.
+
+| What | Measured | Target (specification 4.1) |
+|---|---|---|
+| Processing a book | 82 s (47,600 words), 173 s (71,800 words), 348 s (125,900 words) | under 10 minutes for about 100,000 words |
+| A new 5-minute summary | 21 to 52 s | under 2 minutes |
+| A new 15-minute summary | 91 to 234 s; three of six over the target (122, 130 and 234 s) | under 2 minutes |
+| An answer to a question | median 3.3 s, 95th percentile 8.1 s, longest 17.3 s | under 15 s at the 95th percentile |
+| Cost of processing a book | 0.007 to 0.022 USD | none; the limit is 0.35 USD per book |
+| Cost of a book with its four summaries and the questions asked so far | 0.033 to 0.075 USD | none |
+
+The longest answer was the first question after 27 hours in which the application had called no
+model; the other 29 took 1.1 to 8.1 s. The application does not record the time of an answer
+itself. The 30 questions cost 0.028 USD together.
+
 ## Design decisions
 
 - **Health check does not touch the database.** It tells whether the API process is alive; database
@@ -465,8 +525,16 @@ the top of the guide.
 
 ## Known limitations
 
-Written as features land.
+The limits of the parser are listed under Parsing above.
 
+- A 15-minute summary can take longer than the 2 minutes the specification asks for: three of the
+  six demo summaries did (Measured above).
+- Logging out removes the session cookie in the browser; the token itself is not revoked and
+  stays valid until it expires, 24 hours after logging in.
+- The uploaded book files are not in the daily database dump. A restored copy has every processed
+  book, with its text, summaries and answers, but a book that was not parsed yet needs its file
+  again.
+- On Railway the API and the worker run in one service, so they are scaled together.
 - The rate limit windows are fixed, so a client can send up to twice the limit around the moment
   a window ends. Uploads sent at the same moment can also go over the upload limit by a few,
   because the limit is checked before the upload and counted after it.

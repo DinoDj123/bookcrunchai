@@ -394,6 +394,17 @@ These four commands took 29 seconds, with the images already in Docker's build c
 dump took 6 seconds from the volume and 22 seconds with `pg_dump`. The first build of the images
 on a machine was not measured: build them the day before (the same `docker compose ... build`).
 
+**Tried again on 09.12.2026, with real models,** on `localhost:8097` without the tunnel, from a
+dump taken with `pg_dump` the same evening (7.5 MB, 28 seconds). The four commands took 54 seconds,
+after a build of 16 seconds from Docker's cache. An account that was registered on Railway before
+the dump logged in on the copy with its password and found its 30 questions with their citations;
+all 12 summaries of the demo books came from the cache without a new job. Then, with every
+`LLM_*` and `EMBEDDING_*` variable of the `backend` service in `.env` and `BOOKCRUNCH_QA=real`,
+three new questions of `backend/tests/fixtures/qa/questions.json` were answered in 3.5 to 6.4
+seconds: two with quotes from the chapter the question expects (one answer in Montenegrin) and
+one, which the book does not answer, refused. The copy was removed afterwards, and the `.env`
+with the key deleted.
+
 - **Works without any model** (`.env` as in `.env.example`): a new account, the library, the
   summaries that are in the dump, the chapter reader, the costs and the earlier questions with
   their citations.
@@ -401,13 +412,15 @@ on a machine was not measured: build them the day before (the same `docker compo
   of the `backend` service on Railway (Variables above): `LLM_BASE_URL`, `LLM_API_KEY`,
   `LLM_MODEL_FAST`, `LLM_MODEL_STRONG`, `EMBEDDING_MODEL` and `EMBEDDING_PROVIDER`, and
   `BOOKCRUNCH_QA=real` (not `fake`). The embedding model and its provider must be
-  the ones that made the vectors in the dump, or a question finds the wrong passages. Not tried
-  with real models.
+  the ones that made the vectors in the dump, or a question finds the wrong passages. Questions
+  were tried with real models on 09.12.2026 (above); a new summary and a new upload were not.
+  That `.env` then holds the provider's key: Git ignores the file, and the key is taken out of it
+  again after the presentation.
 - **The book files are not in the dump.** Every book in the dump of 08.12 is already chunked, so
   nothing reads them: a failed book that is retried continues from its stored chunks (tried, with
   fake notes). Only a book that failed before it was parsed would need its file.
-- **Not tried:** logging in with an account from the dump, a file near the 50 MB upload limit
-  through the tunnel, and more than one visitor at a time.
+- **Not tried:** real models through the tunnel, a file near the 50 MB upload limit through the
+  tunnel, and more than one visitor at a time.
 
 Removing it, always with `-p bookcrunch-restore`: without the project name the same command
 removes the developer's own stack and its volumes.

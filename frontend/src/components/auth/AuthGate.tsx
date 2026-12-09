@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState } from "react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -20,6 +19,16 @@ export function useUser(): User {
 }
 
 /**
+ * To the login page with a full page load, not a navigation inside the application. Next.js keeps
+ * the pages the user has visited, hidden but as they were left (React Activity, up to three of
+ * them); a navigation would keep them for whoever logs in next on this browser, with the open
+ * tab, the place in the page and the text of the previous user. A page load drops them all.
+ */
+function leaveToLogin() {
+  window.location.replace("/login");
+}
+
+/**
  * Wraps every protected page (section 8.2): asks GET /auth/me who is logged in and shows the
  * page only once the answer is a user. Without a session the visitor goes to /login.
  *
@@ -27,15 +36,13 @@ export function useUser(): User {
  * session on every request.
  */
 export function AuthGate({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     // Any request refused with 401 ends here: /auth/me below, or a later one when the session
     // has expired (24 hours, no refresh token).
-    const toLogin = () => router.replace("/login");
-    window.addEventListener(UNAUTHENTICATED_EVENT, toLogin);
+    window.addEventListener(UNAUTHENTICATED_EVENT, leaveToLogin);
 
     let ignore = false;
     getCurrentUser()
@@ -49,9 +56,9 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
     return () => {
       ignore = true;
-      window.removeEventListener(UNAUTHENTICATED_EVENT, toLogin);
+      window.removeEventListener(UNAUTHENTICATED_EVENT, leaveToLogin);
     };
-  }, [router]);
+  }, []);
 
   async function handleLogOut() {
     try {
@@ -59,7 +66,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     } catch {
       // Whatever went wrong, the login page is where the user wants to be.
     }
-    router.replace("/login");
+    leaveToLogin();
   }
 
   return (

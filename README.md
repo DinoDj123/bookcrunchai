@@ -14,6 +14,7 @@ Deployed at <https://proxy-production-43ff3358.up.railway.app>.
 | [`docs/contracts/pipeline.md`](docs/contracts/pipeline.md) | The pipeline contract: chunking, chapter notes, embeddings, retrieval, answers |
 | [`docs/deploy.md`](docs/deploy.md) | The deployment on Railway: services, variables, troubleshooting, backups |
 | [`docs/reports/week3-qa.md`](docs/reports/week3-qa.md) | Evaluation of the answers on 30 questions about three books |
+| [`docs/reports/faithfulness.md`](docs/reports/faithfulness.md) | Faithfulness of the summaries: 150 claims checked against the books (FR-016), and the [cost per book](docs/reports/faithfulness/cost_per_book.md) |
 
 ## What it does
 
@@ -351,32 +352,8 @@ Result of uploading the three test books through the API and the worker (23.11.2
 | The Prince | PDF | 26 | 3 | 2 | 47,574 |
 | Meditations | EPUB | 12 | 2 | 3 | 71,819 |
 
-### Known limitations
-
-- Scanned PDFs (pictures of pages without text) are not supported; there is no OCR. The job fails
-  with `NO_TEXT_LAYER`.
-- PDFs with several columns per page may be read in the wrong order.
-- Poetry line breaks are lost: a poem may come out as one paragraph (or one paragraph per indented
-  line in PDFs).
-- A hyphen at the end of a line, followed by a lower-case letter, is treated as a word break and
-  removed ("well-" + "known" becomes "wellknown").
-- Footnotes are dropped, so they are not part of the summary or the answers.
-- In PDFs, paragraphs without an indent or blank space between them can be merged into one.
-- Tables are turned into plain text.
-- PDFs without a chapter outline are split by heading patterns and font size, so chapters may be
-  wrong or fall back to "Part N".
-- When the table of contents has parts with named chapters under them ("Part I" with "The Storm",
-  "The Calm"), each part can become one long entry.
-- An unnumbered section after the last numbered chapter, such as "Conclusion", is marked as back
-  matter.
-- The printed table of contents is detected heuristically: an unusual one may remain in the text,
-  and a list of short lines that end with numbers (a chronology) may be dropped with it.
-- A "Prologue" or "Epilogue" that is not in the book's table of contents does not start its own
-  section.
-- A damaged PDF that PyMuPDF can repair is parsed without an error, possibly with pages missing.
-- The language is taken from the file's metadata; PDFs often have none, and then it is unknown.
-- A file without a title in its metadata gets its title from the file name, not from the text of
-  the book.
+The limits of the parser are listed under [Known limitations](#known-limitations), with the other
+limits of Track A.
 
 ## Deployment
 
@@ -386,7 +363,8 @@ one service only), plus PostgreSQL with pgvector and Redis. Every merge to `main
 setup, the variables, troubleshooting and backups are in [docs/deploy.md](docs/deploy.md). The
 worker dumps the database to the storage volume every day and keeps the newest 7 dumps
 (`backend/app/worker/backup.py`, specification 4.5), because Railway's volume backups are not in
-the plan the demo runs on. Deployed since 01.12.2026 at
+the plan the demo runs on. The API writes no line per request (no access log), so the logs keep no
+client addresses (specification 4.2). Deployed since 01.12.2026 at
 <https://proxy-production-43ff3358.up.railway.app>; what has and has not been checked there is at
 the top of the guide.
 
@@ -410,6 +388,10 @@ developer's machine.
 The longest answer was the first question after 27 hours in which the application had called no
 model; the other 29 took 1.1 to 8.1 s. The application does not record the time of an answer
 itself. The 30 questions cost 0.028 USD together.
+
+Faithfulness of the 5-minute summaries of the demo books (FR-016): of 150 claims, 25 for every
+book and language, 94.0 % are supported by the book, 6.0 % partly and none is unsupported. The
+method, the claims and their labels are in the [report](docs/reports/faithfulness.md).
 
 ## Design decisions
 
@@ -525,7 +507,12 @@ itself. The 30 questions cost 0.028 USD together.
 
 ## Known limitations
 
-The limits of the parser are listed under Parsing above.
+What the application does not do, or does only in part, at the feature freeze (11.12.2026). The
+measurements are in the [Q&A evaluation](docs/reports/week3-qa.md), the
+[faithfulness evaluation](docs/reports/faithfulness.md) and the
+[cost per book](docs/reports/faithfulness/cost_per_book.md).
+
+### Platform (Track B)
 
 - A 15-minute summary can take longer than the 2 minutes the specification asks for: three of the
   six demo summaries did (Measured above).
@@ -551,3 +538,96 @@ The limits of the parser are listed under Parsing above.
   its job: a summary starts from the beginning on every try.
 - The question history returns the latest 100 questions of a book, without paging. An answer is
   not streamed: the user waits for the whole answer (specification 4.1: under 15 seconds).
+
+### Parser, pipeline and evaluations (Track A)
+
+**Parser**
+
+- Scanned PDFs (pictures of pages without text) are not supported; there is no OCR. The job fails
+  with `NO_TEXT_LAYER`.
+- PDFs with several columns per page may be read in the wrong order.
+- Poetry line breaks are lost: a poem may come out as one paragraph (or one paragraph per indented
+  line in PDFs).
+- A hyphen at the end of a line, followed by a lower-case letter, is treated as a word break and
+  removed ("well-" + "known" becomes "wellknown").
+- Footnotes are dropped, so they are not part of the summary or the answers.
+- In PDFs, paragraphs without an indent or blank space between them can be merged into one.
+- Tables are turned into plain text.
+- PDFs without a chapter outline are split by heading patterns and font size, so chapters may be
+  wrong or fall back to "Part N".
+- When the table of contents has parts with named chapters under them ("Part I" with "The Storm",
+  "The Calm"), each part can become one long entry.
+- An unnumbered section after the last numbered chapter, such as "Conclusion", is marked as back
+  matter.
+- The printed table of contents is detected heuristically: an unusual one may remain in the text,
+  and a list of short lines that end with numbers (a chronology) may be dropped with it.
+- A "Prologue" or "Epilogue" that is not in the book's table of contents does not start its own
+  section.
+- A damaged PDF that PyMuPDF can repair is parsed without an error, possibly with pages missing.
+- The language is taken from the file's metadata; PDFs often have none, and then it is unknown.
+- A file without a title in its metadata gets its title from the file name, not from the text of
+  the book.
+
+**Chunking**
+
+- Sentences are found by a simple rule and a list of abbreviations. An abbreviation that is not on
+  the list ("Adm. Nelson") can move a chunk boundary. No text is lost, but a passage can start or end
+  in the middle of a thought.
+- Chunks follow paragraphs, not meaning: a long dialogue is cut every 350 to 500 words, so one scene
+  can be split between two passages.
+
+**Chapter notes and summaries**
+
+- The length of a summary is a soft rule: a summary outside ±15 % of its target is kept with a
+  warning in the log, because models do not count words exactly.
+- Sized for small models: every request fits an 8K context (6,000 tokens of input, at most 1,100
+  words of output), so long chapters are summarised in sections and 15-minute summaries in groups,
+  which means more requests and some loss between the levels.
+- A 5-minute summary in Montenegrin sometimes fails at the first try with `SUMMARY_INVALID` (a
+  chapter left out, or an answer cut off) ([#60](https://github.com/DinoDj123/bookcrunchai/issues/60)).
+  Asking again makes it. Nothing of a summary is kept between tries, so a failed try is paid for
+  again.
+- Faithfulness is measured, completeness is not: whether a summary leaves out something important
+  was not checked.
+
+**Questions and citations**
+
+- Retrieval misses chapters that are mostly dialogue: for *Pride and Prejudice*, 3 of 7 answerable
+  test questions did not find their chapter among the 8 passages, and the answer was a refusal.
+- A quote must be verbatim. A nearly verbatim one (a word changed, words left out) is rejected
+  together with its statement, so a right answer can become "the book does not appear to answer
+  this question" (3 of 21 test questions).
+- The check proves that a quote is in its passage, not that it supports the statement: 6 of the 31
+  kept statements were not, or only partly, supported by their quote.
+- No distance threshold: every question reaches the model, including questions the book cannot
+  answer. The model refused all 9 of those in the test.
+- Montenegrin: questions find passages in an English book, but they are about 0.1 farther away (by
+  cosine distance) than English questions. Answers and summaries are in Latin script but can contain
+  Croatian words and calques ("tisuća", "vanjski", "nećete manjkati") and, rarely, an ekavian form.
+
+**Evaluation**
+
+- Small samples: 150 claims (25 per book and language) for faithfulness and 30 questions (21
+  answerable) for Q&A. One claim moves a group by 4 points, so the differences between books and
+  between the languages are not significant.
+- The Q&A evaluation ran locally with `gemma3:12b` and `bge-m3` in Ollama, not with the Gemma 4
+  models of the deployed application. On Railway the 30 questions were timed, but their answers were
+  not graded again.
+- The claims were labelled by the two developers, not by independent readers. Each summary was
+  generated once, with one pair of models.
+- No other models were compared on the same books.
+
+### Open issues at the freeze
+
+- A question asked in Montenegrin with the answer language English is answered in Montenegrin (3
+  times out of 3 on Railway, 10.12.2026); a question in English with the answer language
+  Montenegrin works. Until it is fixed, ask in the language chosen for the answer
+  ([#83](https://github.com/DinoDj123/bookcrunchai/issues/83)).
+- One test question that the book answers is refused on Railway, as in the week 3 evaluation:
+  Lady Catherine's demand in *Pride and Prejudice*, chapter LVI
+  ([#78](https://github.com/DinoDj123/bookcrunchai/issues/78)).
+- The three Montenegrin 15-minute summaries of the demo books are shorter than their target by
+  more than 15 % (15.2 %, 16.5 % and 17.2 % short). They are kept, because the length is a soft
+  rule (Track A above, specification FR-008); the six 5-minute summaries are all within ±15 %.
+- The Montenegrin 5-minute summary can fail at the first try
+  ([#60](https://github.com/DinoDj123/bookcrunchai/issues/60), Track A above).

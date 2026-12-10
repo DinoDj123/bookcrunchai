@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { CrunchAnimation } from "@/components/summary/CrunchAnimation";
 import { OptionGroup } from "@/components/summary/OptionGroup";
 import { SummaryView } from "@/components/summary/SummaryView";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -196,6 +197,9 @@ function SummaryFor(choice: Choice) {
           <h2 id="summary-generating" className="text-base font-medium">
             Generating the summary
           </h2>
+          {/* Without a percentage (see jobLabel): the book keeps its size and the lines of the
+              summary are written in a loop. */}
+          <CrunchAnimation />
           <p className="text-sm" aria-live="polite">
             {jobLabel(view.job)}
           </p>

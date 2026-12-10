@@ -158,6 +158,222 @@
       opacity: 0;
     }
   }
+  /* The open book that a highlighter reads, shown while a book is processed
+     (components/book/ReadingAnimation.tsx). The distances are in the pixels of its 400 x 316
+     scene. One round takes 3.6 s: nine lines of 0.3 s each (the first 75 %), then the page turns
+     (the last 25 %). The lines, the highlighter and the page start together and share that
+     length, so they stay in step. Applied with motion-safe:, as above. */
+  --animate-read-float: read-float 1s ease-in-out infinite alternate;
+  --animate-read-lines: read-lines 3.6s linear infinite;
+  --animate-read-pen: read-pen 3.6s linear infinite;
+  --animate-read-wiggle: read-wiggle 0.3s ease-in-out infinite alternate;
+  --animate-read-turn: read-turn 3.6s linear infinite;
+  --animate-read-shade: read-shade 3.6s linear infinite;
+  --animate-read-tag: read-tag 0.8s ease-in-out infinite alternate;
+  /* The ending, played once: the book hops to the middle while its cover closes, the edge of
+     its pages appears under the cover and the check mark pops in last. */
+  --animate-read-hop: read-hop 1s cubic-bezier(0.3, 0.5, 0.4, 1) both;
+  --animate-read-close: read-close 0.5s cubic-bezier(0.5, 0, 0.7, 1) 0.15s both;
+  --animate-read-edge: read-edge 0.3s ease-out 0.4s both;
+  --animate-read-shadow: read-shadow 1s ease-out both;
+  --animate-read-pop: read-pop 0.4s ease-out 0.8s both;
+  @keyframes read-float {
+    from {
+      transform: translateY(0);
+    }
+    to {
+      transform: translateY(-8px);
+    }
+  }
+  /* How many lines of the page are highlighted, with fractions: 0 to 9 while reading, back to 0
+     the moment the page starts to turn. Every line takes its own part of it (--read-line is
+     registered below as a number, which is what lets it be animated). */
+  @keyframes read-lines {
+    0% {
+      --read-line: 0;
+    }
+    75% {
+      --read-line: 9;
+    }
+    75.1%,
+    100% {
+      --read-line: 0;
+    }
+  }
+  /* The highlighter: along each line to its end (the ends follow LINE_WIDTHS in the component),
+     a quick step to the start of the next one, then off the page to the right while the page
+     turns and back to the first line. */
+  @keyframes read-pen {
+    0% {
+      transform: translate(11px, -37px);
+    }
+    8.33% {
+      transform: translate(123.8px, -37px);
+    }
+    9.33% {
+      transform: translate(11px, -23px);
+    }
+    16.67% {
+      transform: translate(114.2px, -23px);
+    }
+    17.67% {
+      transform: translate(11px, -9px);
+    }
+    25% {
+      transform: translate(127.4px, -9px);
+    }
+    26% {
+      transform: translate(11px, 5px);
+    }
+    33.33% {
+      transform: translate(104.6px, 5px);
+    }
+    34.33% {
+      transform: translate(11px, 19px);
+    }
+    41.67% {
+      transform: translate(121.4px, 19px);
+    }
+    42.67% {
+      transform: translate(11px, 33px);
+    }
+    50% {
+      transform: translate(116.6px, 33px);
+    }
+    51% {
+      transform: translate(11px, 47px);
+    }
+    58.33% {
+      transform: translate(126.2px, 47px);
+    }
+    59.33% {
+      transform: translate(11px, 61px);
+    }
+    66.67% {
+      transform: translate(97.4px, 61px);
+    }
+    67.67% {
+      transform: translate(11px, 75px);
+    }
+    75% {
+      transform: translate(80.6px, 75px);
+    }
+    87.5% {
+      transform: translate(176px, 5px);
+    }
+    100% {
+      transform: translate(11px, -37px);
+    }
+  }
+  @keyframes read-wiggle {
+    from {
+      transform: translateY(0) rotate(-3deg);
+    }
+    to {
+      transform: translateY(-4px) rotate(3deg);
+    }
+  }
+  /* The page that turns: hidden while the page under it is read, then it swings about the spine
+     from the right side to the left. */
+  @keyframes read-turn {
+    0%,
+    74.9% {
+      visibility: hidden;
+      transform: translateZ(1px) rotateY(0deg);
+    }
+    75% {
+      visibility: visible;
+      transform: translateZ(1px) rotateY(0deg);
+      animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+    }
+    100% {
+      visibility: visible;
+      transform: translateZ(1px) rotateY(-180deg);
+    }
+  }
+  /* The shadow of the turning page on the page it leaves. The page it lands on gets the same
+     shadow half a turn later (an animation delay in the component). */
+  @keyframes read-shade {
+    0%,
+    75% {
+      opacity: 0;
+    }
+    81.25% {
+      opacity: 1;
+    }
+    87.5%,
+    100% {
+      opacity: 0;
+    }
+  }
+  @keyframes read-tag {
+    from {
+      transform: translateY(0) rotate(-2deg);
+    }
+    to {
+      transform: translateY(-4px) rotate(2deg);
+    }
+  }
+  /* The closed book is its right half, so it moves 80 px left to stand in the middle. */
+  @keyframes read-hop {
+    0% {
+      transform: translate(0, 0);
+    }
+    30% {
+      transform: translate(-24px, -30px);
+    }
+    62% {
+      transform: translate(-80px, 0);
+    }
+    78% {
+      transform: translate(-80px, -8px);
+    }
+    100% {
+      transform: translate(-80px, 0);
+    }
+  }
+  @keyframes read-close {
+    from {
+      transform: translateY(0) translateZ(2px) rotateY(0deg);
+    }
+    to {
+      transform: translateY(-18px) translateZ(2px) rotateY(180deg);
+    }
+  }
+  @keyframes read-edge {
+    from {
+      transform: scaleY(0);
+    }
+    to {
+      transform: scaleY(1);
+    }
+  }
+  @keyframes read-shadow {
+    from {
+      transform: translateY(0) scaleX(1);
+    }
+    to {
+      transform: translateY(10px) scaleX(0.5);
+    }
+  }
+  @keyframes read-pop {
+    0% {
+      transform: scale(0);
+    }
+    70% {
+      transform: scale(1.15);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+}
+
+/* The number of highlighted lines in the reading animation (see read-lines above). */
+@property --read-line {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
 }
 
 @layer base {

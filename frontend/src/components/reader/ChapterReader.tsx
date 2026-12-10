@@ -182,7 +182,11 @@ export function ChapterReader() {
 
   return (
     <div className="flex flex-col gap-6">
-      <nav className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+      {/* Stays at the top of the window while the chapter is read: a citation opens the page
+          scrolled to its passage, and the way back to the answer must not be left above it. The
+          negative margins give the bar a background as wide as the highlighted passage and keep
+          the page's spacing as it was. */}
+      <nav className="bg-background sticky top-0 z-10 -mx-4 -my-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2 text-sm">
         <Link href={back.href} className="text-primary underline underline-offset-4">
           ← {back.label}
         </Link>

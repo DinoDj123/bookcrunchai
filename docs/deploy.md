@@ -201,7 +201,9 @@ the script again to continue.
 ## If something goes wrong
 
 Each service has its logs in the dashboard (Deployments → View logs). The `backend` logs show the
-API and the worker together.
+API and the worker together. The API writes no line per request (`--no-access-log`, so that client
+addresses are not kept; specification 4.2), and neither does the proxy: the logs have start-up
+messages, warnings, errors with their tracebacks and the worker's lines for every job.
 
 - **`backend` restarts in a loop with a `JWT_SECRET` error:** the variable is missing or too short.
 - **Upload fails with "Permission denied" under `/data/storage`:** `RAILWAY_RUN_UID=0` is missing.

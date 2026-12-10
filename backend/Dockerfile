@@ -24,4 +24,5 @@ RUN useradd --create-home appuser && mkdir -p /data/storage && chown appuser /da
 USER appuser
 
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# No access log: every line of it would hold the client's address (specification 4.2).
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

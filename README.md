@@ -163,8 +163,9 @@ Playwright tests in Chromium (`frontend/e2e/`). `happy-path.spec.ts` walks the h
 register, log out, log in, upload *Pride and Prejudice*, wait until it is processed, generate the
 5-minute summary, ask a question, open its citation in the chapter reader and see the quote
 marked. `ask-history-error.spec.ts` checks that an answer is shown when the earlier questions
-cannot be loaded, and `key-ideas-panel.spec.ts` that every key idea can be reached in a low
-window.
+cannot be loaded, `key-ideas-panel.spec.ts` that every key idea can be reached in a low window,
+and `leaving-a-page.spec.ts` that the link back to the answer stays in the window while a cited
+chapter is read and that, after logging out, a book opens as new for whoever logs in next.
 
 ```bash
 # frontend/

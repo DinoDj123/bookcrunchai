@@ -43,6 +43,10 @@ test("happy path: log in, upload, summary, question, citation", async ({ page })
   });
 
   await test.step("upload a book", async () => {
+    // The note on rights and privacy (FR-015) is the description of the file input.
+    await expect(page.locator('input[type="file"]')).toHaveAccessibleDescription(
+      /Upload only books you have the right to use\. Your books are never visible to other users\./,
+    );
     await page.locator('input[type="file"]').setInputFiles(BOOK);
     await page.waitForURL(/\/books\/[0-9a-f-]+$/);
   });
@@ -64,6 +68,14 @@ test("happy path: log in, upload, summary, question, citation", async ({ page })
     // Every key idea links to its chapter (FR-009).
     const keyIdeas = page.getByRole("complementary", { name: "Key ideas" });
     await expect(keyIdeas.getByRole("link").first()).toBeVisible();
+    // The line of numbers above the overview counts the key ideas of the panel.
+    const count = await keyIdeas.getByRole("listitem").count();
+    const overview = page.getByRole("region", { name: "Overview" });
+    await expect(
+      overview.getByText(
+        new RegExp(`^${count} key ideas · [\\d,]+ words · about \\d+ min to read$`),
+      ),
+    ).toBeVisible();
   });
 
   const answer = page.getByRole("article", { name: `Question: ${QUESTION}` });

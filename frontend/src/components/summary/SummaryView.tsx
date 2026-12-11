@@ -34,19 +34,24 @@ export function SummaryView({ bookId, summary }: { bookId: string; summary: Summ
     summary.chapters.map((chapter) => [chapter.chapter_position, chapter.title]),
   );
   const minutes = Math.max(1, Math.round(summary.word_count / WORDS_PER_MINUTE));
+  const ideas = summary.key_ideas.length;
+  // What the reader gets, before the text: how many key ideas and how long it takes to read.
+  const numbers = [
+    ...(ideas > 0 ? [`${ideas} key ${ideas === 1 ? "idea" : "ideas"}`] : []),
+    `${summary.word_count.toLocaleString("en")} words`,
+    `about ${minutes} min to read`,
+  ].join(" · ");
 
   return (
     <div className="grid gap-x-8 gap-y-8 lg:grid-cols-[minmax(0,1fr)_14rem]">
       <section aria-labelledby="summary-overview" className="flex flex-col gap-3">
+        <p className="text-muted-foreground text-sm">{numbers}</p>
         <h2 id="summary-overview" className="text-lg font-semibold">
           Overview
         </h2>
         <div lang={lang}>
           <Paragraphs text={summary.overview} />
         </div>
-        <p className="text-muted-foreground text-sm">
-          {summary.word_count.toLocaleString("en")} words · about {minutes} min to read
-        </p>
       </section>
 
       {summary.key_ideas.length > 0 && (

@@ -281,6 +281,7 @@ export function BookView() {
             bookId={book.id}
             bookReady={book.status === "ready"}
             processing={inProgress}
+            onAsk={() => setTab("ask")}
           />
         </TabsContent>
         <TabsContent value="contents">

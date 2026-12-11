@@ -104,7 +104,7 @@ export function BookCover({
         className={cn(
           "font-serif wrap-anywhere hyphens-auto",
           small
-            ? "line-clamp-4 text-[0.625rem] font-semibold sm:text-xs"
+            ? "line-clamp-4 text-[0.625rem] font-semibold sm:text-[0.6875rem]"
             : "line-clamp-5 text-[1.1875rem] sm:text-[1.375rem]",
           "leading-[1.15]",
           look.title,

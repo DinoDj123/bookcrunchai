@@ -39,18 +39,33 @@
   --input: #b9c1d1;
   --ring: var(--accent-blue);
   --radius: 0.5rem; /* 8 px corners */
+
+  /* Lighter shades of the colours above (docs/redesign/HANDOFF.md): backgrounds only. */
+  --accent-soft: #e3eafa; /* icon circles, the avatar, book covers */
+  --accent-softer: #eef2fd; /* the chosen language, a file dragged over the upload area */
+  --success-soft: #eaf5ef;
+  --warning-soft: #fbf3e6;
+  --error-soft: #fdf2f1;
 }
 
 @theme inline {
   /* A system sans-serif for the interface (8.3); no web font is downloaded. */
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-heading: var(--font-sans);
+  /* Source Serif 4 for headings and text that is read (loaded in app/layout.tsx). A deliberate
+     departure from 8.3; the interface itself stays in the system sans-serif. */
+  --font-serif: var(--font-source-serif), Georgia, "Times New Roman", serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-surface: var(--surface);
   --color-subtle: var(--subtle);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-softer: var(--accent-softer);
+  --color-success-soft: var(--success-soft);
+  --color-warning-soft: var(--warning-soft);
+  --color-error-soft: var(--error-soft);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
@@ -396,9 +411,17 @@
   }
 }
 
-/* Summaries and book text (8.3): 17 px, line height 1.6, lines of about 70 characters. */
+/* Summaries, answers and book text: the serif at 18 px, line height 1.6, lines of about 70
+   characters. (8.3 names 17 px in the sans-serif; the redesign sets the serif one pixel larger.) */
 @utility reading-text {
-  font-size: 1.0625rem;
+  @apply font-serif;
+  font-size: 1.125rem;
   line-height: 1.6;
   max-width: 70ch;
+}
+
+/* The white card the pages of the application are made of, on the surface background. */
+@utility panel {
+  @apply bg-card rounded-lg border;
+  box-shadow: 0 1px 2px rgb(43 53 80 / 0.05);
 }

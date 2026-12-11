@@ -164,8 +164,11 @@ register, log out, log in, upload *Pride and Prejudice*, wait until it is proces
 5-minute summary, ask a question, open its citation in the chapter reader and see the quote
 marked. `ask-history-error.spec.ts` checks that an answer is shown when the earlier questions
 cannot be loaded, `key-ideas-panel.spec.ts` that every key idea can be reached in a low window,
-and `leaving-a-page.spec.ts` that the link back to the answer stays in the window while a cited
-chapter is read and that, after logging out, a book opens as new for whoever logs in next.
+`leaving-a-page.spec.ts` that the link back to the answer stays in the window while a cited
+chapter is read and that, after logging out, a book opens as new for whoever logs in next,
+`output-language.spec.ts` that the output language is one choice for the Summary and Ask tabs and
+is remembered in the browser, and `contents-parts.spec.ts` that the Contents tab says when the
+chapters of a book were not detected.
 
 ```bash
 # frontend/
@@ -179,7 +182,9 @@ The e2e stack is `docker-compose.yml` with the override `docker-compose.e2e.yml`
 behind the same proxy, under its own project name (`bookcrunch-e2e-test`), so it runs beside the
 development stack and never touches its database. It reads `.env.example`, not `.env`. The parser
 and the chunker are the real ones; chapter notes, the summary, embeddings and answers are the
-fakes of the contracts, so no model is called and no key is needed. `E2E_PORT` moves the stack to
+fakes of the contracts, so no model is called and no key is needed. Every spec registers its own
+user, so the stack allows 50 registrations a minute from one address (`REGISTER_RATE_LIMIT`)
+instead of the 5 of the application. `E2E_PORT` moves the stack to
 another port (then set `E2E_BASE_URL=http://localhost:<port>` for the test). After a failure,
 `npx playwright show-trace test-results/<folder>/trace.zip` replays the run; CI keeps that folder
 and the logs of the containers as the artifact `e2e-results`.
@@ -364,7 +369,9 @@ one service only), plus PostgreSQL with pgvector and Redis. Every merge to `main
 setup, the variables, troubleshooting and backups are in [docs/deploy.md](docs/deploy.md). The
 worker dumps the database to the storage volume every day and keeps the newest 7 dumps
 (`backend/app/worker/backup.py`, specification 4.5), because Railway's volume backups are not in
-the plan the demo runs on. The API writes no line per request (no access log), so the logs keep no
+the plan the demo runs on. A trial restore of such a dump and plan B for the presentation (the
+application on a developer's machine, from a dump, if Railway is not available) are under
+"Backups" in the guide. The API writes no line per request (no access log), so the logs keep no
 client addresses (specification 4.2). Deployed since 01.12.2026 at
 <https://proxy-production-43ff3358.up.railway.app>; what has and has not been checked there is at
 the top of the guide.

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, errorMessage } from "@/lib/api";
 import type { BookStatus } from "@/lib/books";
+import { OUTPUT_LANGUAGES, useOutputLanguage } from "@/lib/output-language";
 import { currentQuestionAnchor, questionAnchor } from "@/lib/question-anchor";
 import {
   type AnswerLanguage,
@@ -20,11 +21,6 @@ import {
   questionProblem,
 } from "@/lib/questions";
 import { cn } from "@/lib/utils";
-
-const LANGUAGES = [
-  { value: "en", label: "English" },
-  { value: "cnr", label: "Montenegrin" },
-] as const;
 
 type Request = { question: string; language: AnswerLanguage };
 
@@ -100,7 +96,8 @@ export function AskTab({ bookId, bookStatus }: Props) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [question, setQuestion] = useState("");
-  const [language, setLanguage] = useState<AnswerLanguage>("en");
+  // One choice for the whole book page: the Summary tab shows and changes the same one.
+  const [language, setLanguage] = useOutputLanguage();
   const [pending, setPending] = useState<Request | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   // The answer to bring into view: the newest one, or the one in the address (#question-<id>).
@@ -276,7 +273,7 @@ export function AskTab({ bookId, bookStatus }: Props) {
           <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
             <OptionGroup
               legend="Answer in"
-              options={LANGUAGES}
+              options={OUTPUT_LANGUAGES}
               value={language}
               onChange={setLanguage}
             />

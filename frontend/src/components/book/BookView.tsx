@@ -200,12 +200,13 @@ export function BookView() {
   if (!book) {
     if (!error) return <BookSkeleton />;
     return (
-      <div className="flex flex-col gap-4">
+      <div className="panel flex flex-col items-start gap-4 p-5 sm:p-6">
+        <h1 className="font-serif text-2xl font-semibold">The book could not be opened</h1>
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
-        <Link href="/" className="text-primary w-fit underline underline-offset-4">
-          Back to the library
+        <Link href="/" className="text-primary text-sm hover:underline hover:underline-offset-4">
+          ← Library
         </Link>
       </div>
     );

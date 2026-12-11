@@ -247,7 +247,7 @@ function SummaryFor({
             <AlertDescription>{view.message}</AlertDescription>
             <Button
               variant="outline"
-              className="mt-2 h-9 w-fit"
+              className="text-foreground mt-2 h-9 w-fit px-3.5 font-semibold"
               onClick={() => tryAgain(view.again)}
             >
               Try again

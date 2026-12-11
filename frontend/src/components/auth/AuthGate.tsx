@@ -118,7 +118,11 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         ) : error ? (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
-            <Button variant="outline" className="mt-2 w-fit" onClick={() => location.reload()}>
+            <Button
+              variant="outline"
+              className="text-foreground mt-2 h-9 w-fit px-3.5 font-semibold"
+              onClick={() => location.reload()}
+            >
               Try again
             </Button>
           </Alert>

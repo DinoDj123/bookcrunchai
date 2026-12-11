@@ -260,12 +260,16 @@ export function ChapterReader() {
 
   if (!validPosition || error) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="panel flex flex-col items-start gap-4 p-5 sm:p-6">
+        <h1 className="font-serif text-2xl font-semibold">The chapter could not be opened</h1>
         <Alert variant="destructive">
           <AlertDescription>{error ?? "This chapter does not exist in the book."}</AlertDescription>
         </Alert>
-        <Link href={`/books/${bookId}`} className="text-primary w-fit underline underline-offset-4">
-          Back to the book
+        <Link
+          href={`/books/${bookId}`}
+          className="text-primary text-sm hover:underline hover:underline-offset-4"
+        >
+          ← Back to the book
         </Link>
       </div>
     );

@@ -58,7 +58,13 @@ function BookGrid({
   progress: Progress;
   empty: string;
 }) {
-  if (books.length === 0) return <p className="text-muted-foreground">{empty}</p>;
+  if (books.length === 0) {
+    return (
+      <p className="text-muted-foreground rounded-lg border border-dashed px-4 py-6 text-center">
+        {empty}
+      </p>
+    );
+  }
   return (
     <ul className={GRID}>
       {books.map((book) => (

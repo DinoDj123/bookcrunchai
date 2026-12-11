@@ -462,6 +462,16 @@ the top of the guide.
   the deployed one does not. Rejected: a retry that also takes a `ready` book, with a 409 for
   its summary and a button on the Summary tab (new API and UI for books that no version of the
   application makes any more); only deleting old databases (the dead end stays in the code).
+- **The output language is one choice, kept in the browser** (`frontend/src/lib/output-language.ts`;
+  rule 3 of the decision on answer languages, confirmed by the mentors). The Summary tab and the
+  Ask tab show the same choice of English or Montenegrin: changing it in one changes it in the
+  other. It is stored in `localStorage`, so it is remembered between visits and is the same for
+  every book; before the first choice it is English. The language is never taken from the
+  question. Rejected: a choice per tab, as before (a Montenegrin summary was followed by an
+  English answer unless the user chose again); a choice per book (the language belongs to the
+  reader, not to the book); and a column on `users` (a migration and an endpoint for something
+  only the interface uses). The price is that the choice does not follow the user to another
+  browser. `frontend/e2e/output-language.spec.ts` checks it.
 
 ## Known limitations
 

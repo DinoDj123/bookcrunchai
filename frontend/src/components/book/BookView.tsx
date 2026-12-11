@@ -1,11 +1,19 @@
 "use client";
 
+import {
+  CircleDollarSignIcon,
+  ListIcon,
+  type LucideIcon,
+  MessageCircleIcon,
+  TextIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { AskTab } from "@/components/ask/AskTab";
+import { BookCover } from "@/components/book/BookCover";
 import { ContentsTab } from "@/components/book/ContentsTab";
 import { CostTab } from "@/components/book/CostTab";
 import { DeleteBook } from "@/components/book/DeleteBook";
@@ -27,6 +35,7 @@ import {
 } from "@/lib/books";
 import { currentChapterAnchor } from "@/lib/chapter-anchor";
 import { currentQuestionAnchor } from "@/lib/question-anchor";
+import { cn } from "@/lib/utils";
 
 /** The tab the page address asks for: a chapter anchor (#chapter-3) opens the Contents tab, an
  *  answer's anchor (#question-<id>, from the chapter reader) the Ask tab; null for any other. */
@@ -38,11 +47,50 @@ function tabInAddress(): string | null {
 
 export function BookSkeleton() {
   return (
-    <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading the book">
+    <div className="panel flex flex-col gap-4 p-6" aria-busy="true" aria-label="Loading the book">
       <Skeleton className="h-8 w-2/3" />
       <Skeleton className="h-5 w-1/3" />
       <Skeleton className="h-40 w-full" />
     </div>
+  );
+}
+
+/** A fact about the book in the row under its title: the format, the number of words. */
+function Fact({ className, children }: { className?: string; children: React.ReactNode }) {
+  return (
+    <span
+      className={cn(
+        "bg-surface text-muted-foreground flex h-[1.625rem] items-center rounded-full px-2.5 whitespace-nowrap",
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** One of the underlined tabs: an icon from 640 px, the name, and a line in the accent colour
+ *  under the open one. The line is drawn on the bottom edge of the row of tabs. */
+function BookTab({
+  value,
+  icon: Icon,
+  disabled,
+  children,
+}: {
+  value: string;
+  icon: LucideIcon;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <TabsTrigger
+      value={value}
+      disabled={disabled}
+      className="text-muted-foreground after:bg-primary data-active:text-foreground h-[2.625rem] flex-none gap-2 px-2.5 font-semibold group-data-horizontal/tabs:after:bottom-0 sm:px-3.5"
+    >
+      <Icon aria-hidden="true" className="in-data-[state=active]:text-primary max-sm:hidden" />
+      {children}
+    </TabsTrigger>
   );
 }
 
@@ -164,21 +212,39 @@ export function BookView() {
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <Link href="/" className="text-primary w-fit text-sm underline underline-offset-4">
+    <div className="flex flex-col gap-5">
+      <Link
+        href="/"
+        className="text-primary w-fit text-sm hover:underline hover:underline-offset-4"
+      >
         ← Library
       </Link>
 
-      <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold break-words">{book.title}</h1>
-        <p className="text-muted-foreground break-words">{book.author ?? "Unknown author"}</p>
-        <p className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <StatusBadge status={book.status} className="text-foreground" />
-          <span className="uppercase">{book.file_format}</span>
-          {book.word_count !== null && <span>{book.word_count.toLocaleString("en")} words</span>}
-          {book.chapter_count > 0 && <span>{book.chapter_count} chapters</span>}
-          {book.is_demo && <span>Demo book</span>}
-        </p>
+      <header className="panel flex flex-wrap items-center gap-4 p-4 sm:gap-6 sm:p-6">
+        <BookCover
+          size="small"
+          seed={book.id}
+          title={book.title}
+          author={book.author}
+          status={book.status}
+        />
+        <div className="min-w-0 flex-[1_1_20rem]">
+          <h1 className="font-serif text-2xl leading-tight font-semibold -tracking-[0.02em] wrap-anywhere sm:text-[2rem]">
+            {book.title}
+          </h1>
+          <p className="text-muted-foreground mt-1 mb-3 text-base break-words">
+            {book.author ?? "Unknown author"}
+          </p>
+          <p className="flex flex-wrap gap-2 text-[0.8125rem]">
+            <StatusBadge status={book.status} className="h-[1.625rem]" />
+            <Fact className="uppercase">{book.file_format}</Fact>
+            {book.word_count !== null && <Fact>{book.word_count.toLocaleString("en")} words</Fact>}
+            {book.chapter_count > 0 && <Fact>{book.chapter_count} chapters</Fact>}
+            {book.is_demo && (
+              <Fact className="bg-accent-soft text-primary font-semibold">Demo book</Fact>
+            )}
+          </p>
+        </div>
         {/* Demo books are read-only for everyone (FR-015). */}
         {!book.is_demo && (
           <DeleteBook bookId={book.id} title={book.title} busy={job?.status === "running"} />
@@ -189,20 +255,24 @@ export function BookView() {
           (the chapter count, that it has just finished) must not be shown for another. */}
       <ProcessingStatus key={book.id} book={book} job={job} retrying={retrying} onRetry={retry} />
 
-      <Tabs value={tab} onValueChange={setTab} className="gap-4">
-        <TabsList className="h-10! w-full sm:w-fit">
-          <TabsTrigger value="summary" className="px-3">
+      <Tabs value={tab} onValueChange={setTab} className="gap-5">
+        {/* On a narrow screen the row scrolls sideways if the four tabs do not fit. */}
+        <TabsList
+          variant="line"
+          className="h-auto! w-full justify-start gap-1 overflow-x-auto p-0 shadow-[inset_0_-1px_0_var(--border)]"
+        >
+          <BookTab value="summary" icon={TextIcon}>
             Summary
-          </TabsTrigger>
-          <TabsTrigger value="contents" className="px-3">
+          </BookTab>
+          <BookTab value="contents" icon={ListIcon}>
             Contents
-          </TabsTrigger>
-          <TabsTrigger value="cost" className="px-3">
+          </BookTab>
+          <BookTab value="cost" icon={CircleDollarSignIcon}>
             Cost
-          </TabsTrigger>
-          <TabsTrigger value="ask" className="px-3">
+          </BookTab>
+          <BookTab value="ask" icon={MessageCircleIcon}>
             Ask
-          </TabsTrigger>
+          </BookTab>
         </TabsList>
         <TabsContent value="summary">
           <SummaryTab bookId={book.id} bookReady={book.status === "ready"} />

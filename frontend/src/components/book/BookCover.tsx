@@ -83,7 +83,7 @@ export function BookCover({
       className={cn(
         "relative flex shrink-0 flex-col justify-between overflow-hidden rounded-md border",
         small
-          ? "h-24 w-16 p-2 sm:h-[7.875rem] sm:w-[5.25rem] sm:p-2.5"
+          ? "h-24 w-16 p-1.5 sm:h-[7.875rem] sm:w-[5.25rem] sm:p-2"
           : "aspect-[2/3] w-full px-3.5 py-4 shadow-[0_1px_2px_rgb(43_53_80/0.08)]",
         look.cover,
         className,
@@ -104,7 +104,7 @@ export function BookCover({
         className={cn(
           "font-serif wrap-anywhere hyphens-auto",
           small
-            ? "line-clamp-4 text-[0.6875rem] font-semibold sm:text-sm"
+            ? "line-clamp-4 text-[0.625rem] font-semibold sm:text-xs"
             : "line-clamp-5 text-[1.1875rem] sm:text-[1.375rem]",
           "leading-[1.15]",
           look.title,

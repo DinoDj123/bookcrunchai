@@ -3,6 +3,7 @@
     cd backend
     python scripts/pipeline_qa_try.py --base-url http://localhost:11434/v1     # Ollama, all books
     python scripts/pipeline_qa_try.py --book the-prince.pdf --timeout 600
+    python scripts/pipeline_qa_try.py --id tp-03 --id pp-03
     python scripts/pipeline_qa_try.py --book the-prince.pdf -q "Why are mercenaries dangerous?"
 
 The questions come from tests/fixtures/qa/questions.json (ten for each of three books, with the
@@ -91,6 +92,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--questions", type=Path, default=QUESTIONS)
     parser.add_argument("--book", default=None, help="only this book, e.g. the-prince.pdf")
+    parser.add_argument("--id", action="append", help="only these questions, e.g. --id tp-03")
     parser.add_argument("-q", "--question", action="append", help="ask this instead (--book)")
     parser.add_argument("--language", default="en", choices=["en", "cnr"], help="for -q")
     parser.add_argument("--embedding-model", default="bge-m3", help="OpenRouter: baai/bge-m3")
@@ -104,6 +106,8 @@ def parse_args() -> argparse.Namespace:
 
 def load_questions(args: argparse.Namespace) -> list[Question]:
     if args.question:
+        if args.id:
+            raise SystemExit("--id chooses questions of --questions; it cannot be used with -q")
         book = args.book or "the-prince.pdf"
         return [
             Question(f"q{number}", book, text, args.language, None)
@@ -111,7 +115,14 @@ def load_questions(args: argparse.Namespace) -> list[Question]:
         ]
     items = json.loads(args.questions.read_text(encoding="utf-8"))
     questions = [Question(**item) for item in items]
-    return [q for q in questions if args.book is None or q.book == args.book]
+    unknown = sorted(set(args.id or ()) - {q.id for q in questions})
+    if unknown:
+        raise SystemExit(f"no question with --id {', '.join(unknown)} in {args.questions}")
+    return [
+        q
+        for q in questions
+        if (args.book is None or q.book == args.book) and (args.id is None or q.id in args.id)
+    ]
 
 
 def raw_counts(texts: list[str], language: str) -> tuple[int, int]:
@@ -203,6 +214,7 @@ async def ask(
 
     statements_given, citations_given = raw_counts(llm.texts[texts:], question.language)
     not_found = sum("is not in the passages" in w for w in draft.warnings)
+    shortened = sum("quote shortened to its verbatim part" in w for w in draft.warnings)
     removed = sum(w.startswith("removed statement") for w in draft.warnings)
     by_chunk = {p.chunk_id: p for p in passages}
     record |= {
@@ -211,6 +223,7 @@ async def ask(
         "statements_kept": statements_given - removed if draft.answerable else 0,
         "citations_given": citations_given,
         "citations_verified": citations_given - not_found,
+        "citations_shortened": shortened,
         "citations_final": len(draft.citations),
         "warnings": list(draft.warnings),
         "answer": draft.answer,
@@ -240,7 +253,7 @@ def print_record(record: dict[str, Any]) -> None:
     print(
         f"answerable: {record['answerable']}   statements {record['statements_kept']}/"
         f"{record['statements_given']}   citations verified {record['citations_verified']}/"
-        f"{record['citations_given']}"
+        f"{record['citations_given']} (shortened {record['citations_shortened']})"
     )
     print(record["answer"])
     for citation in record["citations"]:
@@ -288,7 +301,7 @@ async def main() -> int:
     settings = get_settings()
     questions = load_questions(args)
     if not questions:
-        print("no questions (check --book)")
+        print("no questions (check --book and --id)")
         return 1
     model = args.model or settings.llm_model_strong
     base_url = args.base_url or settings.llm_base_url

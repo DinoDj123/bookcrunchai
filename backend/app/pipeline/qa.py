@@ -21,8 +21,14 @@ Steps:
      runs of whitespace and the typographic form of quotes, dashes and ellipses, but the stored
      quote is the passage's own text (with whitespace collapsed), so it passes rule 5 of
      validate_answer(). A quote found in another passage of the prompt is accepted for that
-     passage, with a warning. A statement without a verified quote is removed (warning); if none
-     is left, the book does not answer the question.
+     passage, with a warning. A quote found in no passage as it is (the model added or changed a
+     word at one of its ends) is shortened to its longest unbroken run of whole words that is in a
+     passage (the longest of all passages; the cited one on a tie), if that run has at least
+     MIN_PART_WORDS words, at most MAX_MISSING_WORDS words of the quote are left out and none of
+     them is in the passage next to the run; the stored quote is again the passage's own text, so
+     the rule of validate_answer() still holds (warning "quote shortened to its verbatim part"). A
+     statement without a verified quote is removed (warning); if none is left, the book does not
+     answer the question.
   5. Citations are numbered 1..n in the order of first use (the same chunk and quote share a
      number); the markers [n] go at the end of their statement, before its final punctuation.
 """
@@ -32,6 +38,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -107,7 +114,18 @@ _PLAIN_FORMS: dict[str, str] = {
 # quotation marks or end it with an ellipsis.
 _QUOTE_WRAPPING = " \"'.,;:"
 
+# A quote that is not in the passages as it is (a word added or changed at either end) is replaced
+# by its longest unbroken run of whole words that is, if that run has at least MIN_PART_WORDS words
+# and at most MAX_MISSING_WORDS words of the quote are left out (find_verbatim_part()). The words
+# left out must not be in the passage within _NEAR_WORDS words of the run, or the model left out
+# or changed a word inside the quote, which can turn its meaning around.
+MIN_PART_WORDS = 6
+MAX_MISSING_WORDS = 2
+_NEAR_WORDS = 3
+
 _SPACE_BEFORE_PUNCTUATION = re.compile(r"\s+([.,;:!?])")
+# Between the words of a quote or a passage when a verbatim part is looked for (_words()).
+_WORD_SEPARATORS = re.compile(r"\s+|\.{3}|…|--|[—–]")
 _FINAL_PUNCTUATION = ".!?…"
 
 
@@ -362,6 +380,69 @@ def find_quote(quote: str, text: str) -> str | None:
 
 
 @dataclass(frozen=True, slots=True)
+class _Word:
+    key: str  # the word as it is compared: _comparable(), without the punctuation around it
+    start: int  # the word in its text, without the punctuation around it
+    end: int
+
+
+def _words(text: str) -> list[_Word]:
+    """The words of text (whitespace collapsed), for find_verbatim_part(). Words are separated by
+    whitespace, ellipses and dashes, not by a hyphen or an apostrophe inside a word: "can't",
+    "prince's" and "well-known" are one word each, so a part never ends inside them."""
+    words: list[_Word] = []
+    start = 0
+    for separator in [*_WORD_SEPARATORS.finditer(text), None]:
+        end = separator.start() if separator else len(text)
+        while start < end and not text[start].isalnum():
+            start += 1
+        while end > start and not (text[end - 1].isalnum() or unicodedata.combining(text[end - 1])):
+            end -= 1
+        if start < end:
+            words.append(_Word(_comparable(text[start:end])[0], start, end))
+        if separator:
+            start = separator.end()
+    return words
+
+
+def _verbatim_part(quote_keys: list[str], text: str) -> tuple[str, int] | None:
+    """The longest unbroken run of the words of a quote (quote_keys) that is in text, as the part
+    of text (whitespace collapsed) it is and its number of words; None unless it passes the rules
+    of find_verbatim_part()."""
+    text = collapse_spaces(text)
+    words = _words(text)
+    keys = [word.key for word in words]
+    # Longest common run of whole words, in time proportional to the two lengths (no list of
+    # every run of the quote).
+    match = SequenceMatcher(None, quote_keys, keys, autojunk=False).find_longest_match(
+        0, len(quote_keys), 0, len(keys)
+    )
+    if match.size < MIN_PART_WORDS or len(quote_keys) - match.size > MAX_MISSING_WORDS:
+        return None
+    # The words of the quote that are not kept must not be in the passage next to the part:
+    # there the model left a word of the passage out or changed one inside the quote
+    # ("It is [not] true that ..."), and the part would not say what the passage says.
+    before = quote_keys[: match.a]
+    after = quote_keys[match.a + match.size :]
+    near_before = keys[max(0, match.b - len(before) - _NEAR_WORDS) : match.b]
+    near_after = keys[match.b + match.size : match.b + match.size + len(after) + _NEAR_WORDS]
+    if set(before).intersection(near_before) or set(after).intersection(near_after):
+        return None
+    first, last = words[match.b], words[match.b + match.size - 1]
+    return text[first.start : last.end], match.size
+
+
+def find_verbatim_part(quote: str, text: str) -> str | None:
+    """For a quote the model did not copy exactly (find_quote() comes first): its longest unbroken
+    run of whole words that is in text, compared as in find_quote() and without the punctuation
+    around words, as the part of text it is. None unless the run has at least MIN_PART_WORDS words,
+    at most MAX_MISSING_WORDS words of the quote are left out, and none of those is in the passage
+    next to the run."""
+    found = _verbatim_part([word.key for word in _words(collapse_spaces(quote))], text)
+    return found[0] if found else None
+
+
+@dataclass(frozen=True, slots=True)
 class _Verified:
     chunk_id: UUID
     quote: str
@@ -370,21 +451,37 @@ class _Verified:
 def _verify(
     statement_number: int, citation: _CitationOut, in_prompt: list[_InPrompt], warnings: list[str]
 ) -> _Verified | None:
-    """The citation's quote in its passage, or else in another passage of the prompt."""
+    """The citation's quote in its passage, or else in another passage of the prompt; if it is in
+    none of them as it is, its longest verbatim part (find_verbatim_part()) in any of them, in the
+    cited passage on a tie."""
     by_number = {item.number: item for item in in_prompt}
     preview = citation.quote[:60]
     cited = by_number.get(citation.passage)
     if cited is not None and (found := find_quote(citation.quote, cited.text)) is not None:
         return _Verified(cited.passage.chunk_id, found)
-    for item in in_prompt:
-        if item is cited:
-            continue
+    others = [item for item in in_prompt if item is not cited]
+    for item in others:
         if (found := find_quote(citation.quote, item.text)) is not None:
             warnings.append(
                 f"statement {statement_number}: the quote given for passage {citation.passage} "
                 f"was found in passage {item.number}: {preview!r}"
             )
             return _Verified(item.passage.chunk_id, found)
+
+    quote_keys = [word.key for word in _words(collapse_spaces(citation.quote))]
+    best: tuple[_InPrompt, str, int] | None = None
+    for item in [cited, *others] if cited is not None else others:  # the cited one wins a tie
+        part = _verbatim_part(quote_keys, item.text)
+        if part is not None and (best is None or part[1] > best[2]):
+            best = (item, *part)
+    if best is not None:
+        item, text, count = best
+        warnings.append(
+            f"statement {statement_number}: quote shortened to its verbatim part, {count} "
+            f"of {len(quote_keys)} words, in passage {item.number} (given for passage "
+            f"{citation.passage}): {preview!r}"
+        )
+        return _Verified(item.passage.chunk_id, text)
     warnings.append(
         f"statement {statement_number}: the quote given for passage {citation.passage} is not "
         f"in the passages: {preview!r}"

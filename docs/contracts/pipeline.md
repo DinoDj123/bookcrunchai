@@ -1,4 +1,4 @@
-# Pipeline contract (chunking, chapter notes, embeddings and questions) — version 1.1
+# Pipeline contract (chunking, chapter notes, embeddings and questions) — version 1.2
 
 This is the agreement between the two tracks of bookcrunch.ai for the steps after parsing:
 
@@ -399,9 +399,21 @@ At most ten problems are listed, then "… and N more".
    passage 1 alone does not fit, its text is shortened to the budget (warning) instead of failing.
    Only passages that were in the prompt can be cited.
 4. **Verified citations.** The model returns its statements with the number of the passage and a
-   short verbatim quote for each. Every quote is checked against its passage as in rules 4–5 of
-   `validate_answer`. A statement without a verified quote is removed, with a warning (TC-016). If
-   nothing verified remains, the answer is `answerable=False`.
+   short verbatim quote for each. Every quote is looked for in its passage, then in the other
+   passages of the prompt; a quote found in another passage is accepted for that passage, with a
+   warning. The comparison ignores case, runs of whitespace and the typographic form of quotation
+   marks, apostrophes, dashes and ellipses, and the stored quote is the chunk's own text (whitespace
+   collapsed), so it passes rules 4–5 of `validate_answer`. Since 1.2, a quote that is in no
+   passage even so is shortened to its verbatim part: the longest unbroken run of whole words of
+   the quote that is in one of the passages (the cited one on a tie), compared as above and
+   without the punctuation between words. Words are separated by whitespace, ellipses and dashes,
+   so a run never ends inside a word such as "can't" or "well-known". The part is accepted only if
+   it has at least 6 words, at most 2 words of the quote are left out, and none of the words left
+   out is in the passage within 3 words of the part (otherwise the model left out or changed a word
+   inside the quote, as in "It is [not] true that …"); it adds a warning ("quote shortened to its
+   verbatim part") and the chunk's own text is stored. A statement without a verified quote is
+   removed, with a warning (TC-016). If nothing verified remains, the answer is
+   `answerable=False`.
 5. **Nothing relevant.** No passages, or the model says the passages do not answer the question:
    `answerable=False`, no citations, a short message in `language` ("The book does not appear to
    answer this question."), nothing invented. With no passages, the model is not called.
@@ -519,3 +531,4 @@ again (`embedding` set to `NULL`).
 | 1.0 | 28.11.2026 | First version, from Daris Velović's draft 0.1 (25.11.2026) with the decisions of section 9; adds `NOTES_KINDS` / `needs_notes`, `budget_tokens` and the rule for invalid notes |
 | 1.1 | 02.12.2026 | Embeddings and questions (FR-010, FR-011), sections 11–14: `Passage`, `CitationDraft`, `AnswerDraft` (`Embedder` and `EmbeddingResult` in `app/llm/base.py`), `EMBED_BATCH_SIZE`, `embed_texts()` for one batch, `retrieve_passages()` with the iterative scan, `answer_question()` with `context_tokens`, `validate_embeddings()`, `validate_answer()`, their fakes and getters (`BOOKCRUNCH_EMBEDDINGS`, `BOOKCRUNCH_QA`). Nothing of 1.0 changes |
 | 1.1 | 07.12.2026 | Clarifications, no change of behaviour (Dino Đerekerac): section 12 rule 3 states the 250-token reserve for the second try that `qa.py` keeps, so the first prompt is at most `context_tokens − 1450`; section 11 no longer mentions the temporary copy of `EmbeddingResult` in `fake.py` (imported from `app/llm/base.py` since PR #55) |
+| 1.2 | 08.12.2026 | Change of behaviour of `answer_question()` (Dino Đerekerac, PR #57), section 12 rule 4: a quote that is not in the passages even after the normalisation, which removed its statement under 1.1, is shortened to its verbatim part if that has at least 6 words, at most 2 words of the quote are left out and none of them is in the passage next to the part; with a warning, and the chunk's own text is stored. Rule 4 now also states the normalisation and that a quote may be found in another passage. The interface, `validate_answer()` and `test_contract.py` do not change |

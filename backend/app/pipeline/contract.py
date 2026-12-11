@@ -1,4 +1,4 @@
-"""Pipeline contract (chunking, chapter notes, embeddings, questions), version 1.1.
+"""Pipeline contract (chunking, chapter notes, embeddings, questions), version 1.2.
 
 This file is shared between the two tracks:
   - Track A (LLM pipeline, Dino) produces the chunks of a chapter and the chapter notes, embeds
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from app.db.models import UsageStep
     from app.llm.base import Embedder, LLMClient  # Embedder: Daris's pull request
 
-CONTRACT_VERSION = "1.1"
+CONTRACT_VERSION = "1.2"
 
 PARAGRAPH_SEPARATOR = "\n\n"  # between the paragraphs of a chunk
 TARGET_CHUNK_WORDS = 350  # FR-006

@@ -161,7 +161,8 @@ the comment of `MAX_RELEVANT_DISTANCE` in `qa.py`.
 
 ## Open problems
 
-1. **Quotes that are almost verbatim are rejected** (3 of 5 wrong answers, and 8 of 39 citations).
+1. **Quotes that are almost verbatim are rejected** (3 of 5 wrong answers, and 8 of 39 citations;
+   addressed, see "After the quote fix").
    gemma3:12b changes a pronoun at the start ("she proceeded" for "he proceeded"), leaves out words in
    the middle, or joins sentences that are not adjacent. Proposals: (a) in the prompt, ask for one
    sentence of at most about 25 words, copied character by character; (b) when a quote is not found,
@@ -179,3 +180,61 @@ the comment of `MAX_RELEVANT_DISTANCE` in `qa.py`.
    list a few words to prefer ("hiljada", not "tisuća").
 6. **Not measured:** the hosted provider (OpenRouter) and models other than gemma3:12b; the set is
    small (21 + 9 questions), so the percentages are rough.
+
+## After the quote fix
+
+07.12.2026, same models, machine and script (`--id tp-03 --id tp-04 --id md-03 --id pp-03`). Two
+changes (open problem 1): the prompt asks for one unbroken quote from one sentence, at most 15
+words, copied letter by letter; and a quote that is not in the passages as it is is shortened to
+its longest unbroken run of whole words that is (at least 6 words and half of the quote; the stored
+quote is still the chunk's own text, warning "quote shortened to its verbatim part").
+
+| Id | Before: statements kept, grade | After: statements kept, grade | What helped |
+|---|---|---|---|
+| tp-03 Flatterers | 0/2, wrong (refused) | 3/3, correct | exact quotes this time |
+| tp-04 Fox and lion | 0/1, wrong (refused) | 1/1, correct | exact quote this time |
+| md-03 Unwilling to rise | 1/3, correct | 3/3, correct | 1 quote shortened (16 of 31 words) |
+| pp-03 Whom Charlotte marries | 0/2, wrong (refused) | 2/2, correct | 1 quote shortened (22 of 23 words: "she proceeded" → "proceeded") |
+| **All four** | 1/8 statements, 1 correct | **9/9 statements, 4 correct** | |
+
+Overall that would move the 21 answerable questions from 10 / 6 / 5 (correct / partial / wrong) to
+13 / 6 / 2. This assumes the other answers stay the same, which was not measured.
+
+Limits of this check:
+- One run per question. gemma3:12b samples its answer, so the exact quotes in tp-03 and tp-04 may
+  come from the new prompt or from chance.
+- The 15-word limit is mostly ignored: 7 of the 9 quotes had more than 15 words (16 to 34). All of
+  them were either verbatim or correctly shortened.
+- In md-03 the model wrote "stirred up...Am I" without spaces, so the kept part ended at "stirred".
+  Under the stricter rule below that quote is not accepted at all (15 of its 31 words are left
+  out).
+- The shortened quote can be less specific than the statement, for example md-03 statement 1
+  ("…unwilling to do what you were born to do") keeps only "it is to go about a man's work that I
+  am stirred". The known limit (a real quote that does not fully support the statement) still
+  applies.
+
+## After the stricter rule (review of #57)
+
+08.12.2026, same models, machine and script. The review of #57 showed that the rule above can
+store an altered quote as verified: a part of half the quote can leave out the words that carry
+the claim ("It is [not] true that …", or a stock phrase "it is necessary for a prince to" with a
+different ending). The rule is now (pipeline contract 1.2, section 12 rule 4): at most 2 words of
+the quote may be left out, none of them may be in the passage within 3 words of the part (else the
+model left out or changed a word inside the quote), and words are compared whole, so a part never
+ends inside "can't" or "well-known".
+
+The 9 questions the books do not answer (pp-08..10, tp-08..10, md-08..10, three of them in
+Montenegrin) were asked again: **9 of 9 refused** with the "does not appear to answer" message, no
+statement kept and no quote shortened. The four questions above:
+
+| Id | Statements kept, grade | Shortened quotes |
+|---|---|---|
+| tp-03 Flatterers | 3/3, correct | none, all exact |
+| tp-04 Fox and lion | 2/2, correct | none, both exact; quote [1] ("a wise lord cannot … keep faith") does not support its statement, the known limit above |
+| md-03 Unwilling to rise | 1/3, correct | none; two quotes are rejected: one is not in the book in that form, the other has a typo inside ("every tree md plant...are intent") |
+| pp-03 Whom Charlotte marries | 2/2, correct | 1 (22 of 23 words: "she proceeded" → "proceeded"), still accepted |
+
+All four stay correct, so the estimate above (13 / 6 / 2) does not change; it is still an
+assumption for the other 17 answerable questions, and still one sampled run per question. md-03
+keeps fewer statements than under the first rule (1 instead of 3): the price of not accepting
+quotes with words left out inside them.

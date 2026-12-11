@@ -120,7 +120,8 @@ async function summary(page: Page, language: Language) {
 
   const section = page.getByRole("region", { name: "Overview" });
   const text = collapse(await section.locator("[lang]").innerText());
-  note(`  ${collapse(await section.getByText(/words · about/).innerText())}`);
+  // The word count stands in the bar above the summary since the redesign, not in the overview.
+  note(`  ${collapse(await page.getByText(/words · about/).innerText())}`);
   note(`  starts: ${text.slice(0, 300)}`);
   expect.soft(text.length, "the overview has text").toBeGreaterThan(200);
   if (language === "cnr") {

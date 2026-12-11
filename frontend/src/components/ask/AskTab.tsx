@@ -276,6 +276,7 @@ export function AskTab({ bookId, bookStatus }: Props) {
           <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
             <OptionGroup
               legend="Answer in"
+              variant="chips"
               options={LANGUAGES}
               value={language}
               onChange={setLanguage}

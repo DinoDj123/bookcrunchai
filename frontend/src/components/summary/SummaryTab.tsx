@@ -261,6 +261,7 @@ export function SummaryTab({ bookId, bookReady }: Props) {
         <OptionGroup legend="Length" options={LENGTHS} value={length} onChange={setLength} />
         <OptionGroup
           legend="Language"
+          variant="chips"
           options={LANGUAGES}
           value={language}
           onChange={setLanguage}

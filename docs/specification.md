@@ -570,7 +570,7 @@ Reader and Student are two personas of the same technical role (an authenticated
 
 # 4. Non-Functional Requirements
 
-The figures below are initial targets. They will be compared with measurements in Week 2 and Week 3 and corrected here if they prove unrealistic. The LLM timings depend strongly on where the open-weight models run (Section 5.5) and were set when a hosted Claude model was planned; they are the first figures to re-check.
+The figures below are the targets set before the implementation. Where a measurement on the deployed application exists (Railway, Gemma 4 through OpenRouter, the three demo books processed on 08.12.2026), it is given after the target. The LLM timings depend strongly on where the open-weight models run (Section 5.5) and were set when a hosted Claude model was planned.
 
 ## 4.1 Performance
 
@@ -580,41 +580,41 @@ The figures below are initial targets. They will be compared with measurements i
 
 - Parsing and chapter detection of a 300-page book finish in under 60 seconds.
 
-- Full first-time processing of a typical book (about 100,000 words) finishes in under 10 minutes; chapter notes are generated with up to 5 parallel requests.
+- Full first-time processing of a typical book (about 100,000 words) finishes in under 10 minutes; chapter notes are generated with up to 5 parallel requests (LLM_MAX_CONCURRENCY; the deployed application is set to 2). Measured: 82 seconds for 47,600 words, 173 seconds for 71,800 words and 348 seconds for 125,900 words. The worker stops a try of a job after 10 minutes.
 
-- A cached summary is returned in under 1 second; a new summary from existing chapter notes in under 2 minutes.
+- A cached summary is returned in under 1 second; a new summary from existing chapter notes in under 2 minutes. Measured: a 5-minute summary took 21 to 52 seconds; a 15-minute summary took 91 to 234 seconds, and three of the six were over the target (122, 130 and 234 seconds). The worker gives all the requests of one summary 8 minutes.
 
-- An answer to a question is returned in under 15 seconds (95th percentile).
+- An answer to a question is returned in under 15 seconds (95th percentile). Measured on the deployed application on 09.12.2026 with the 30 questions of backend/tests/fixtures/qa/questions.json, asked one at a time about the three demo books (24 answers in English, 6 in Montenegrin) and timed on a developer’s machine as the whole request: all 30 were answered, median 3.3 s, 95th percentile 8.1 s, longest 17.3 s. The longest was the first question after 27 hours in which the application called no model; the other 29 took 1.1 to 8.1 s. The application itself does not record the time of an answer. The 38 to 75 seconds in docs/reports/week3-qa.md are from a model on a developer’s machine and say nothing about this target.
 
-- Cost per book is measured and reported. First measurement (30.11.2026, Gemma 4 through OpenRouter): about 0.013 USD for a book of 47,600 words with chapter notes and one 5-minute summary. A target value follows when the final models are chosen.
+- Cost per book is measured and reported. First measurement (30.11.2026, Gemma 4 through OpenRouter): about 0.013 USD for a book of 47,600 words with chapter notes and one 5-minute summary. On the deployed application (08.12.2026, the same models): 0.007 to 0.022 USD to process a book of 47,600 to 125,900 words, and 0.033 to 0.075 USD in total with its four summaries and the questions asked about it so far. No target value was set; the limit is 0.35 USD per book (BOOK_COST_LIMIT_USD, FR-017).
 
 ## 4.2 Security
 
-- **Authentication:** email and password; passwords hashed with Argon2id; JWT (HS256, 24-hour lifetime) in an httpOnly, Secure, SameSite=Lax cookie.
+- **Authentication:** email and password; passwords hashed with Argon2id; JWT (HS256, 24-hour lifetime) in an httpOnly, Secure, SameSite=Lax cookie (without Secure only in local development, which runs on plain HTTP; Section 7.3).
 
-- **Authorisation:** ownership check on every book, summary, question and job request. Resources of other users return 404. Demo books are read-only.
+- **Authorisation:** ownership check on every book, summary, question and job request. Resources of other users return 404. Demo books cannot be deleted or processed again; every user can read them, ask questions about them and start a summary of them that does not exist yet (Section 7.3).
 
 - **Input validation:** all request bodies validated with Pydantic schemas; uploads checked by extension, file signature and size; files stored outside the web root under generated names.
 
-- **Injection:** database access only through the ORM with bound parameters; summaries and answers rendered as text, never as raw HTML.
+- **Injection:** database access only through the ORM with bound parameters (the two statements written by hand, one that enables pgvector in a migration and one search setting before retrieval, are constants without any input); summaries and answers rendered as text, never as raw HTML.
 
 - **Prompt injection:** book text is untrusted input. It is passed to the model inside clearly delimited blocks and the system prompt instructs the model to treat it as content to summarise, never as instructions.
 
-- **Secrets:** API keys and the JWT secret only in environment variables; .env is git-ignored and .env.example documents the variables. No secrets, book text or personal data in logs.
+- **Secrets:** API keys and the JWT secret only in environment variables; .env is git-ignored; .env.example documents the variables of the application and docs/deploy.md those of the deployment. The application’s own log lines hold no secrets, passwords, email addresses, question texts or book text, and the rate limiter logs only the name of a limit, not the address or user. The web server’s access log, which would hold the client address of every request, is turned off (uvicorn’s --no-access-log), and the proxy logs no requests. Two things still reach the logs: the title of a chapter in the message of a failed notes request, and the first 60 characters of a quote that failed the citation check (at INFO level, which the default logging set-up does not print).
 
-- **Transport:** HTTPS in the deployed environment (terminated by Railway); CORS limited to the application origin.
+- **Transport:** HTTPS in the deployed environment (terminated by Railway). The browser reaches the frontend and the API through one origin (the proxy), so the API has no CORS configuration and allows no other origin.
 
-- **Abuse limits:** rate limits on login, registration, upload, summary and question endpoints. Login and registration are limited per client address (10 and 5 per minute), upload and started summary jobs per user (20 per hour each), questions per user (30 per hour; every accepted question counts, also one that fails afterwards). The address is the one the proxy saw; a forwarding header sent by the client is not trusted.
+- **Abuse limits:** rate limits on login, registration, upload, summary and question endpoints. Login and registration are limited per client address (10 and 5 per minute), upload and started summary jobs per user (20 per hour each), questions per user (30 per hour; every accepted question counts, also one that fails afterwards). A retry of a failed book counts towards the upload limit. The address is the one the first trusted proxy saw: locally the proxy’s own peer, on Railway the address that Railway’s edge writes into X-Real-IP in place of whatever the client sent (docs/deploy.md); a forwarding header sent by the client is not trusted. The limits are fixed windows counted in Redis and are not applied while Redis cannot be reached (Section 7.1).
 
 - **Privacy and copyright:** uploaded books are processed only for the uploading user and are never shared; the demo library contains only public-domain books.
 
 ## 4.3 Scalability
 
-The MVP targets a demo with a small number of concurrent users on a single host. The design still allows growth: the API is stateless, so more API containers can be added behind the proxy; long work runs in worker processes that can be scaled independently of the API; worker concurrency and the number of parallel LLM requests are configuration values; pgvector uses an HNSW index so search stays fast as the number of chunks grows; and caching of every pipeline step keeps cost and load proportional to new books only.
+The MVP targets a demo with a small number of concurrent users on a single host. The design still allows growth: the API keeps no state between requests except the uploaded files, which it writes to a directory it shares with the worker, so more API containers can be added behind the proxy once that directory is shared storage; long work runs in worker processes that are separate from the API (on Railway both run in one service and are scaled together, Section 5.5); the number of parallel LLM requests is a configuration value, counted per process, and the number of jobs a worker runs at once is a constant in its settings (2); pgvector uses an HNSW index so search stays fast as the number of chunks grows; and caching of the processing steps and of finished summaries keeps cost and load proportional to new books only.
 
 ## 4.4 Usability
 
-- Responsive layout usable from 360 px (phone) to desktop; main breakpoints at 640, 768 and 1024 px.
+- Responsive layout usable from 360 px (phone) to desktop; the layout changes at 640 and 1024 px (Tailwind’s defaults).
 
 - Supported browsers: current versions of Chrome, Firefox, Edge and Safari.
 
@@ -622,43 +622,45 @@ The MVP targets a demo with a small number of concurrent users on a single host.
 
 - Accessibility basics following WCAG 2.1 AA: sufficient contrast, keyboard navigation, visible focus, labels on all form fields.
 
-- Every long operation shows status and progress; every error says what happened and what the user can do next.
+- Every long operation shows its status: the processing of a book shows the stage and a percentage; a summary and an answer show that they are being written, without a percentage. Every error says what happened and what the user can do next.
 
 - The main flow (upload → summary → question) needs no instructions.
 
 ## 4.5 Reliability and Availability
 
-- Calls to external APIs are retried up to 3 times with exponential back-off on rate limits, timeouts and server errors.
+- A call to the LLM or embedding service is tried up to 3 times, 2 and then 4 seconds apart (or as long as a 429 answer asks, up to 30 seconds), on rate limits, timeouts, connection errors and server errors; other refusals (4xx) are not retried. One try is given up after 180 seconds (LLM_TIMEOUT_SECONDS).
 
-- Pipeline steps are idempotent; a retried job continues from the last completed step and never duplicates data or cost.
+- A job is tried up to 3 times: 5 and then 10 seconds apart, or 30 and then 60 seconds after an error of the model service, so that a limit counted per minute has freed up. An error that a new try cannot fix (a parser error, the cost limit, a request the model refuses) fails the job at once.
 
-- A failed job never leaves a book in “processing”: the book is marked failed with a reason and can be retried.
+- The processing of a book can be continued: the chunks, every batch of embeddings and the notes of every chapter are saved as they are finished, so a new try or a retry does only what is missing and never duplicates data or cost. A summary cannot: nothing of it is stored before it is complete, so every try of its job repeats, and pays for, all its requests (known limitation, README).
+
+- A failed job never leaves a book in “processing”: the book is marked failed with a reason and can be retried. A job that is still running 12 minutes after it started (its worker died) is marked failed by a check that runs every 5 minutes and when the worker starts. A failed summary job fails only that summary, not the book.
 
 - The worker and API restart automatically (container restart policy). Queued jobs survive an API restart.
 
 - No formal uptime target for the MVP; the deployed application must be available for the mentor check-ins and the final demo.
 
-- Daily database dump of the demo database; uploaded files are kept on a persistent Railway volume.
+- Daily database dump: the worker runs pg_dump at 03:00 UTC into the backups folder of the storage directory and keeps the newest 7 dumps; a dump is restored by hand (docs/deploy.md). Uploaded files are kept on a persistent Railway volume and are not in the dump. The dumps are on that same volume, so they protect against a damaged database, not against the loss of the volume.
 
 ## 4.6 Maintainability
 
 - **Code style:** Python with type hints, formatted and linted with Ruff; TypeScript in strict mode with ESLint and Prettier.
 
-- **Structure:** backend layered into routers, services and data access; parsing and pipeline code are plain Python modules that can be tested without the web framework. Prompts are kept in versioned files, not inside functions.
+- **Structure:** the backend is divided into packages by responsibility: api (routers, with the rules of each endpoint), worker (jobs), parsing and pipeline (plain Python modules that can be tested without the web framework), llm (clients of the model services), db (ORM models) and core (settings, security, errors). There is no separate service layer. Prompts are kept in versioned files (backend/app/pipeline/prompts/); only their short variable parts, such as the sentence that names the language, are in the code.
 
 - **Version control:** GitHub (https://github.com/DinoDj123/bookcrunchai); main is always runnable; work happens on short feature branches (feat/…, fix/…) merged by pull request after review by the other member; small, meaningful commits from both members.
 
-- **CI:** GitHub Actions runs linting and tests on every pull request.
+- **CI:** GitHub Actions runs four jobs on every pull request and on every push to main: backend (Ruff, the two contract tests, then all pytest tests against PostgreSQL with pgvector), frontend (ESLint, Prettier, type check, build), a build of the Docker images, and the end-to-end tests in a browser on the built images with the models faked.
 
 - **Documentation:** README (how to run locally, architecture overview, known limitations); this specification kept up to date; API documentation generated by FastAPI (OpenAPI).
 
-- **Configuration:** models, prices, limits and concurrency in environment variables or one settings module.
+- **Configuration:** models, server addresses, keys, limits (upload size, rate limits, cost per book, token budgets) and the number of parallel LLM requests are environment variables read by one settings module (backend/app/core/config.py); prices are in one file (backend/config/prices.json); the numbers of tries, the time limits and the worker’s concurrency are named constants in the code.
 
 # 5. System Architecture
 
 ## 5.1 Architecture Overview
 
-bookcrunch.ai is a client–server web application with a **modular monolith** on the back end and a separate **background worker**. The Next.js front end talks to one FastAPI service over a JSON REST API. Work that takes longer than a normal request (parsing, embedding, summarisation) is placed on a job queue and executed by a worker process that shares the same code base and database as the API. Inside the back end the code is layered: routers (HTTP), services (business rules and pipeline steps) and data access (ORM models).
+bookcrunch.ai is a client–server web application with a **modular monolith** on the back end and a separate **background worker**. The Next.js front end talks to one FastAPI service over a JSON REST API. Work that takes longer than a normal request (parsing, embedding, summarisation) is placed on a job queue and executed by a worker process that shares the same code base and database as the API; a question is answered inside its request. Inside the back end the code is divided into packages: api (HTTP routers), worker (jobs), parsing and pipeline (the steps of the pipeline), llm (clients of the model services) and db (ORM models).
 
 This pattern was chosen because the team has two developers and four weeks. One deployable code base is quick to build, test and explain, while the queue and worker give the reliability that long LLM pipelines need: an upload returns immediately, progress is visible, and a failed step can be retried without repeating finished work. Microservices were rejected as unnecessary overhead for this size of system. Running the pipeline inside the web request was rejected because processing a book takes minutes and would be lost on a timeout or restart.
 
@@ -676,46 +678,46 @@ This pattern was chosen because the team has two developers and four weeks. One 
 
 | **Component**    | **Responsibility**                                                                                                                                             | **Technology**                                        |
 |------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------|
-| Frontend         | Pages for login, library, upload, book (summary, ask, contents, cost) and chapter reader; polling of job status; rendering of citations and links to passages. | Next.js (App Router), React, TypeScript, Tailwind CSS |
-| Backend API      | Authentication, validation, ownership checks, book and summary endpoints, question answering, queuing of jobs, OpenAPI documentation.                          | Python, FastAPI, Pydantic, SQLAlchemy                 |
-| Worker           | Runs the pipeline: parse → chunk → embed → chapter notes, and summary generation; retries; progress updates; usage records.                                    | Python, ARQ                                           |
+| Frontend | Pages for login, registration, library (with the upload), book (summary, contents, cost, ask) and chapter reader; polling of job status; rendering of citations and links to passages. | Next.js (App Router), React, TypeScript, Tailwind CSS |
+| Backend API | Authentication, validation, ownership checks, rate limits, book and summary endpoints, question answering (inside the request: embedding, retrieval and the call to the model), queuing of jobs, OpenAPI documentation. | Python, FastAPI, Pydantic, SQLAlchemy |
+| Worker | Runs the pipeline: parse → chunk → embed → chapter notes, and summary generation; retries; progress updates. Two timed tasks: failing jobs that were abandoned, and the daily database dump. | Python, ARQ |
 | Parsing module   | EPUB and PDF text extraction, clean-up and chapter detection; returns a ParsedBook. No dependency on the web framework or the database.                        | zipfile, BeautifulSoup (lxml), PyMuPDF                |
-| LLM client       | One wrapper for all LLM calls: prompts, retries, structured output validation, recording of tokens and cost. Talks to any OpenAI-compatible server, so the provider is configuration. | OpenAI Python SDK; Ollama locally, a hosted provider of open-weight models on the demo host |
+| LLM client | One wrapper for all LLM calls and one for embeddings: retries, the limit on parallel requests, the cost limit per book, recording of tokens and cost. Prompts and the validation of structured output belong to the pipeline code that makes the call. Talks to any OpenAI-compatible server, so the provider is configuration. | OpenAI Python SDK; Ollama locally, a hosted provider of open-weight models on the demo host |
 | Retrieval module | Embedding of chunks and questions, vector search, citation verification.                                                                                       | BAAI bge-m3 (open source) through an OpenAI-compatible embeddings endpoint, pgvector |
-| Database         | Users, books, chapters, chunks with embeddings, summaries, questions, citations, jobs and usage.                                                               | PostgreSQL with pgvector                              |
-| Job queue        | Holds queued jobs between the API and the worker.                                                                                                              | Redis                                                 |
-| File storage     | Uploaded book files, private per user.                                                                                                                         | Docker volume locally, Railway volume on the demo host |
+| Database | Users, books, chapters, chunks with embeddings, summaries with chapter summaries and key ideas, questions, citations, jobs and usage. | PostgreSQL with pgvector |
+| Job queue | Holds queued jobs between the API and the worker; also the counters of the rate limits. | Redis |
+| File storage | Uploaded book files, under generated names in one directory that only the API and the worker read (there is no endpoint that returns a file); the daily database dumps. | Docker volume locally, Railway volume on the demo host |
 | Reverse proxy    | Routes page requests to the frontend and /api requests to the backend, so both share one origin. Locally it also serves HTTP; on Railway, Railway terminates HTTPS in front of it. | Caddy                                                 |
 
 ## 5.4 Communication and Integration
 
 - **Browser ↔ backend:** REST over HTTPS, JSON bodies, base path /api/v1. File upload uses multipart/form-data. The session JWT travels in an httpOnly cookie; because the proxy serves the frontend and the API from the same origin, no cross-site cookie configuration is needed.
 
-- **Status updates:** the frontend polls the job endpoint every 2–3 seconds while a job is running. WebSockets and server-sent events were considered and rejected for the MVP because polling is simpler and sufficient.
+- **Status updates:** the frontend asks every 2.5 seconds while a job is running: the job endpoint on the book page, the list of books in the library. WebSockets and server-sent events were considered and rejected for the MVP because polling is simpler and sufficient.
 
 - **API ↔ worker:** the API writes a job row to PostgreSQL and enqueues the job ID in Redis; the worker reads its input from the database and writes results and progress back to it. PostgreSQL is the single source of truth for job status.
 
-- **LLM:** the OpenAI Chat Completions API, spoken by Ollama, vLLM and the hosting providers of open-weight models, through the OpenAI Python SDK with a configurable base URL. Structured results (summary, answer with citations) are requested as JSON and validated with Pydantic before they are stored.
+- **LLM:** the OpenAI Chat Completions API, spoken by Ollama, vLLM and the hosting providers of open-weight models, through the OpenAI Python SDK with a configurable base URL. Structured results (summary, answer with citations) are requested as JSON in the prompt and validated with Pydantic before they are stored.
 
 - **Embeddings:** the OpenAI-compatible embeddings endpoint of the server that runs bge-m3; batched requests for chunks, a single request for a question.
 
-- **Parser contract:** parse_book(file_path) → ParsedBook. The worker depends only on this function, which lets parsing and platform work proceed in parallel.
+- **Parser and pipeline contracts:** parse_book(file_path) → ParsedBook (docs/contracts/parse_book.md), and the functions for chunking, chapter notes, embeddings, retrieval and answers (docs/contracts/pipeline.md). The worker and the API get these functions only through the contracts and check what they return before they store it, which lets parsing, pipeline and platform work proceed in parallel. The book summary step is not in a contract; the worker calls it directly.
 
 ## 5.5 Deployment Architecture
 
-Locally, all services run as Docker containers defined in one Docker Compose file: proxy, frontend, api, worker, postgres (with pgvector) and redis. The demo runs on Railway (https://railway.com), as proposed by the mentors; Coinis would provide further infrastructure if development continues after the programme. The same Docker images are used in both places.
+Locally, all services run as Docker containers defined in one Docker Compose file: proxy, frontend, api, worker, postgres (with pgvector) and redis. The demo runs on Railway (https://railway.com), as proposed by the mentors; Coinis would provide further infrastructure if development continues after the programme. The proxy, the frontend and the backend are built from the same Dockerfiles in both places; on Railway the API and the worker start together in one container. The database and Redis come from Railway’s templates there (PostgreSQL 18 with pgvector, Redis 8) and from pinned images locally (PostgreSQL 17 with pgvector 0.8.7, Redis 7).
 
 - **Environments:** local development on each developer’s machine, and one production (demo) environment on Railway. A separate staging environment is not planned.
 
-- **Railway services (proposed, to be confirmed by the team):** proxy (Caddy, the only service with a public domain), frontend, backend, PostgreSQL with pgvector (Railway template) and Redis, connected over Railway’s private network. Keeping Caddy keeps one origin for the frontend and the API, so the session cookie needs no cross-site configuration (7.3). The API and the worker run in **one** backend service, because a Railway volume can be attached to only one service, and the worker must read the files the API stores. Alternatives are listed in Appendix D.
+- **Railway services (deployed since 01.12.2026, https://proxy-production-43ff3358.up.railway.app; set-up and variables in docs/deploy.md):** proxy (Caddy, the only service with a public domain), frontend, backend, PostgreSQL with pgvector (Railway template) and Redis, connected over Railway’s private network. Keeping Caddy keeps one origin for the frontend and the API, so the session cookie needs no cross-site configuration (7.3). The API and the worker run in **one** backend service, because a Railway volume can be attached to only one service, and the worker must read the files the API stores. Alternatives are listed in Appendix D.
 
 - **Where the models run:** Railway offers no GPUs, and running an LLM on its CPUs would take far longer than the targets in 4.1. The demo therefore uses a hosted provider of open-weight models through its OpenAI-compatible API: OpenRouter (chosen on 30.11.2026; whether a budget is available is still open, Appendix E); during development each developer can use Ollama locally. Free tiers have low limits (for example 8,000 tokens per minute and 200,000 tokens per day for the large models on Groq in November 2026), so the demo books are processed in advance and served from the cache (FR-014). The bge-m3 embedding model is served by OpenRouter as well (baai/bge-m3, 0.01 USD per million tokens on 02.12.2026, about 0.002 USD for the largest test book), with the same key as the LLM and with one fixed provider, so the chunks of a book and the questions about it get their vectors from the same server (Appendix D). Locally it runs in Ollama.
 
-- **CI/CD:** GitHub Actions runs linting and tests on every pull request. Railway builds and deploys from the GitHub repository.
+- **CI/CD:** GitHub Actions runs linting, tests, a build of the images and end-to-end tests on every pull request (Section 4.6). Railway builds the services from the GitHub repository and deploys main on every push.
 
-- **Database migrations:** Alembic, executed as part of each deployment.
+- **Database migrations:** Alembic. On Railway “alembic upgrade head” is the pre-deploy command of the backend service: it runs before a new version starts, and a failed migration leaves the previous version running. Locally it is run by hand (README).
 
-- **Early deployment:** the skeleton is deployed by the end of Week 2 so that deployment problems are found long before the demo.
+- **Early deployment:** the application was first deployed on 01.12.2026, two weeks before the presentation, so that deployment problems are found long before the demo.
 
 # 6. Data Model
 
@@ -727,7 +729,7 @@ Locally, all services run as Docker containers defined in one Docker Compose fil
 
 ## 6.2 Entity Descriptions
 
-All primary keys are UUIDs generated by the application. All tables have a created_at timestamp with a default of the current time; it is listed only once below. Columns are NOT NULL unless marked NULL. Rows that link two things of one book (chunks, chapter summaries, key ideas, citations) store book_id and reference those things with composite foreign keys, for example (chapter_id, book_id) → chapters (id, book_id), so the database refuses a link to another book; chapters, chunks, summaries and questions therefore have UNIQUE (id, book_id). All these foreign keys cascade on delete, so that deleting a book removes everything derived from it (Section 6.3). The implementation is backend/app/db/models.py; the schema is created by Alembic migrations.
+All primary keys are UUIDs generated by the application. All tables have a created_at timestamp with a default of the current time; it is listed only once below. Columns are NOT NULL unless marked NULL. Rows that link two things of one book (chunks, chapter summaries, key ideas, citations) store book_id and reference those things with composite foreign keys, for example (chapter_id, book_id) → chapters (id, book_id), so the database refuses a link to another book; chapters, chunks, summaries and questions therefore have UNIQUE (id, book_id). All these foreign keys cascade on delete, so that deleting a book removes everything derived from it (Section 6.3). The other foreign keys that queries follow (book_id on chunks, jobs, questions and llm_usage; user_id on questions; summary_id and chapter_id on chapter summaries and key ideas; question_id and chunk_id on citations; job_id on llm_usage) have an ordinary index; owner_id on books and book_id on chapters and summaries are covered by the unique indexes that start with them. The implementation is backend/app/db/models.py; the schema is created by Alembic migrations.
 
 ### users
 
@@ -750,7 +752,7 @@ An uploaded book or a demo book.
 | owner_id          | UUID         | FK → users.id, NOT NULL        | Uploading user (seed user for demo books)  |
 | title             | VARCHAR(500) | NOT NULL                       | From metadata, or the uploaded file name if missing |
 | author            | VARCHAR(300) | NULL                           | From metadata                              |
-| source_language   | VARCHAR(8)   | NULL                           | Detected language of the book              |
+| source_language | VARCHAR(8) | NULL | Language of the book as its file gives it (the EPUB package metadata or the PDF catalog), cut to the language code (“en-US” becomes “en”); NULL when the file gives none. The language is not detected from the text |
 | file_format       | VARCHAR(4)   | NOT NULL, epub \| pdf          | Format of the uploaded file                |
 | file_sha256       | CHAR(64)     | NOT NULL, UNIQUE with owner_id | Hash of the file, used for de-duplication  |
 | file_path         | VARCHAR(500) | NOT NULL                       | Generated name of the stored file, relative to the storage directory |
@@ -771,13 +773,13 @@ A chapter (or part) of a book, in reading order.
 | book_id       | UUID         | FK → books.id, ON DELETE CASCADE | Owning book                            |
 | position      | INTEGER      | NOT NULL, UNIQUE with book_id    | Order in the book, starting at 1       |
 | title         | VARCHAR(500) | NOT NULL                         | Chapter title                          |
-| kind          | VARCHAR(12)  | NOT NULL                         | chapter \| front_matter \| back_matter |
+| kind | VARCHAR(12) | NOT NULL, CHECK | chapter \| front_matter \| back_matter |
 | word_count    | INTEGER      | NOT NULL                         | Words in the chapter                   |
-| notes         | TEXT         | NULL                             | Chapter notes from the map step        |
+| notes | TEXT | NULL | Chapter notes from the map step. Written for chapters and front matter; back matter gets none and stays NULL |
 
 ### chunks
 
-A passage of whole paragraphs from one chapter; the unit of retrieval and citation.
+A passage of whole paragraphs from one chapter; the unit of retrieval and citation. Only a single paragraph longer than 500 words is cut, on sentence boundaries (FR-006).
 
 | **Attribute** | **Type**     | **Constraints**                     | **Description**                         |
 |---------------|--------------|-------------------------------------|-----------------------------------------|
@@ -786,9 +788,9 @@ A passage of whole paragraphs from one chapter; the unit of retrieval and citati
 | chapter_id    | UUID         | FK (chapter_id, book_id) → chapters (id, book_id), ON DELETE CASCADE | Owning chapter of the same book |
 | position      | INTEGER      | NOT NULL, UNIQUE with chapter_id    | Order inside the chapter                |
 | text          | TEXT         | NOT NULL                            | Passage text                            |
-| token_count   | INTEGER      | NOT NULL                            | Size of the passage in tokens           |
+| token_count | INTEGER | NOT NULL | Size of the passage in tokens, estimated as four characters per token |
 | page_start    | INTEGER      | NULL                                | First page (PDF only)                   |
-| embedding     | VECTOR(1024) | NULL, HNSW index (cosine)           | Embedding of the text                   |
+| embedding | VECTOR(1024) | NULL, HNSW index (cosine: vector_cosine_ops, pgvector’s default parameters) | Embedding of the text |
 
 ### summaries
 
@@ -856,7 +858,7 @@ A verified link from an answer to a chunk.
 | question_id | UUID | FK (question_id, book_id) → questions (id, book_id), ON DELETE CASCADE | Answer that cites |
 | chunk_id | UUID | FK (chunk_id, book_id) → chunks (id, book_id), ON DELETE CASCADE | Cited passage |
 | position      | INTEGER  | NOT NULL                             | Citation number shown in the answer |
-| quote         | TEXT     | NOT NULL                             | Verbatim quote found in the chunk   |
+| quote | TEXT | NOT NULL | Verbatim quote found in the chunk: the text of the chunk itself, with runs of whitespace collapsed, not the model’s copy of it |
 
 ### jobs
 
@@ -868,23 +870,23 @@ A background job.
 | book_id                   | UUID          | FK → books.id, ON DELETE CASCADE | Book being processed                                        |
 | type                      | VARCHAR(24)   | NOT NULL                         | process_book \| generate_summary                            |
 | status                    | VARCHAR(12)   | NOT NULL                         | queued \| running \| done \| failed                         |
-| stage                     | VARCHAR(24)   | NULL                             | parsing \| chunking \| embedding \| chapter_notes \| reduce |
-| progress                  | SMALLINT      | NOT NULL, 0–100                  | Progress percentage                                         |
-| params                    | JSONB         | NULL                             | For example length and language                             |
-| error_code, error_message | VARCHAR, TEXT | NULL                             | Failure reason                                              |
-| attempts                  | SMALLINT      | NOT NULL, DEFAULT 0              | Number of attempts                                          |
+| stage | VARCHAR(24) | NULL, CHECK | parsing \| chunking \| embedding \| chapter_notes \| reduce |
+| progress | SMALLINT | NOT NULL, DEFAULT 0, 0–100 | Progress percentage |
+| params | JSONB | NULL | For a generate_summary job: summary_id, length and language; summary_id is how a job is linked to its summary. NULL for a process_book job |
+| error_code, error_message | VARCHAR(40), TEXT | NULL | Failure reason |
+| attempts | SMALLINT | NOT NULL, DEFAULT 0, ≥ 0 | Number of attempts |
 | started_at, finished_at   | TIMESTAMPTZ   | NULL                             | Timing                                                      |
 
 ### llm_usage
 
-One record per model call (LLM or embeddings); the basis for token and cost reporting.
+One record per model call (LLM or embeddings) that got an answer; the basis for token and cost reporting. The tries of one call (up to 3, Section 4.5) share one record, a call that fails every try leaves none, and a batch of embeddings is one record with 0 output tokens.
 
 | **Attribute** | **Type**      | **Constraints**                  | **Description**                         |
 |---------------|---------------|----------------------------------|-----------------------------------------|
 | id            | UUID          | PK                               | Unique identifier                       |
 | book_id       | UUID          | FK → books.id, ON DELETE CASCADE | Book the call belongs to                |
 | job_id        | UUID          | FK → jobs.id, NULL, ON DELETE SET NULL | Job, if the call was made by the worker |
-| step          | VARCHAR(16)   | NOT NULL                         | map \| reduce \| embed \| qa            |
+| step | VARCHAR(16) | NOT NULL, CHECK | map \| reduce \| embed \| qa |
 | model         | VARCHAR(60)   | NOT NULL                         | Model identifier                        |
 | input_tokens  | INTEGER       | NOT NULL, ≥ 0                    | Tokens sent                             |
 | output_tokens | INTEGER       | NOT NULL, ≥ 0                    | Tokens received                         |
@@ -892,13 +894,13 @@ One record per model call (LLM or embeddings); the basis for token and cost repo
 
 ## 6.3 Data Validation Rules
 
-- Email: valid format, at most 255 characters, unique, stored in lower case (also a database CHECK constraint). Password: 8–128 characters.
+- Email: valid format, unique, stored in lower case (also a database CHECK constraint), in a column of 255 characters. Password: 8–128 characters at registration; at login only the upper limit is checked.
 
-- Upload: extension .epub or .pdf, matching file signature, size from 1 byte to 50 MB.
+- Upload: extension .epub or .pdf, matching file signature, size at most 50 MB (MAX_UPLOAD_BYTES). An empty file has no signature and is refused as an unsupported file; the database also has CHECK file_size_bytes > 0.
 
 - A user cannot have two books with the same file hash (unique owner_id + file_sha256).
 
-- Book status, summary status, job status, job type, length and language accept only the listed values (enforced in the application and by database CHECK constraints).
+- Book status and file format, chapter kind, summary status, job status, job type and job stage, the usage step, and the length and language of summaries and the language of questions accept only the listed values (enforced in the application and by database CHECK constraints).
 
 - Chapter position is unique within a book; chunk position is unique within a chapter.
 
@@ -908,29 +910,29 @@ One record per model call (LLM or embeddings); the basis for token and cost repo
 
 - A chapter summary and a key idea must reference a summary and a chapter of the same book, and a citation must reference a chunk of the book the question is about (enforced by composite foreign keys).
 
-- A citation is stored only if its quote is found in the referenced chunk (after whitespace normalisation).
+- A citation is stored only if its quote is found in a passage that was given to the model: in the referenced chunk or, with a warning, in another passage of the same request, and the citation then points to that chunk. The comparison ignores case, runs of whitespace and the typographic form of quotation marks, apostrophes, dashes and ellipses (FR-011); what is stored is the text of the chunk.
 
 - Question text: 1–500 characters after trimming.
 
-- Token counts and cost are never negative; progress is between 0 and 100.
+- Token counts and cost in llm_usage are never negative, and neither is the number of attempts of a job (CHECK constraints); progress is between 0 and 100.
 
-- Deleting a book deletes all derived rows (cascade) and the stored file.
+- Deleting a book deletes all derived rows (cascade), its usage records included, and the stored file. A demo book cannot be deleted through the API (409 DEMO_BOOK), and a book is not deleted while one of its jobs is running (409 BOOK_BUSY).
 
 # 7. API Specification
 
 ## 7.1 API Design Principles
 
-- REST over HTTPS with JSON; resource names are plural nouns in lower case.
+- REST over HTTPS with JSON (the upload is multipart/form-data); resource names are plural nouns in lower case.
 
 - All endpoints are versioned under /api/v1.
 
-- Long operations return 202 Accepted with a job that the client polls; cached results return 200 immediately.
+- Long operations (processing a book, generating a summary) return 202 Accepted with a job that the client polls; cached results return 200 immediately. A question is answered inside the request (200): it takes seconds, not minutes.
 
-- Standard status codes: 200, 201, 202, 204, 400, 401, 404, 409, 413, 415, 422, 429, 500, 502, 503. 502 means the language or embedding model could not answer (questions, FR-011).
+- Standard status codes: 200, 201, 202, 204, 400, 401, 404, 405, 409, 413, 415, 422, 429, 500, 502, 503. 502 means the language or embedding model could not answer (questions, FR-011). On every endpoint, an unknown path gives 404 NOT_FOUND, a wrong method 405 METHOD_NOT_ALLOWED, an id that is not a UUID 422 VALIDATION_ERROR and an unexpected error 500 INTERNAL_ERROR.
 
-- One error format for all endpoints: { "error": { "code": "BOOK_NOT_FOUND", "message": "…", "details": { } } }. Codes are stable strings the frontend can rely on.
+- One error format for all endpoints: { "error": { "code": "BOOK_NOT_FOUND", "message": "…", "details": { } } }. Codes are stable strings the frontend can rely on. details is always present: for VALIDATION_ERROR it holds errors, a list of { loc, msg }; for RATE_LIMITED it holds retry_after_seconds; otherwise it is empty. The one answer in another format comes from the proxy, which refuses a request body over 51 MB before the API sees it.
 
-- A request over a rate limit (Section 4.2) gets 429 RATE_LIMITED with details.retry_after_seconds and the same number of seconds in a Retry-After header.
+- A request over a rate limit (Section 4.2) gets 429 RATE_LIMITED with details.retry_after_seconds and the same number of seconds in a Retry-After header. The limits are counted in Redis in fixed windows and their numbers are settings; if Redis cannot be reached, a limit is not applied (the request passes) so that a Redis outage does not stop logins.
 
 - Identifiers are UUIDs; timestamps are ISO 8601 in UTC.
 
@@ -960,6 +962,8 @@ Overview of all endpoints:
 | GET /api/v1/books/{id}/usage               | Tokens and estimated cost by step                          | Yes      |
 | GET /api/v1/jobs/{id}                      | Job status, stage and progress                             | Yes      |
 | GET /api/v1/health                         | Health check                                               | No       |
+
+The endpoints without a table below: POST /auth/register and POST /auth/logout are described in Section 7.3; GET /auth/me returns 200 with { id, email }; GET /health returns 200 with { status: "ok" } and does not touch the database. GET /books has no paging.
 
 Details of the main endpoints:
 
@@ -1013,11 +1017,11 @@ Details of the main endpoints:
 <tr class="odd">
 <td><strong>Success Response</strong></td>
 <td><p>202 Accepted – { book: { id, title, status }, job: { id, status } }</p>
-<p>200 OK with the existing book if this user already uploaded the same file</p></td>
+<p>200 OK with the existing book, in the same format, if this user already uploaded the same file; job is its processing job in whatever status, or null if it has none</p></td>
 </tr>
 <tr class="even">
 <td><strong>Error Responses</strong></td>
-<td>401 UNAUTHENTICATED, 413 FILE_TOO_LARGE, 415 UNSUPPORTED_FILE_TYPE, 422 VALIDATION_ERROR, 429 RATE_LIMITED (20 processed books per hour per user; only an upload that is stored and a retry are counted, not a rejected file or a file the user already uploaded), 503 QUEUE_UNAVAILABLE (the job queue cannot be reached; nothing is stored)</td>
+<td>401 UNAUTHENTICATED, 413 FILE_TOO_LARGE, 415 UNSUPPORTED_FILE_TYPE, 422 VALIDATION_ERROR, 429 RATE_LIMITED (20 processed books per hour per user; only an upload that is stored and a retry are counted, not a rejected file or a file the user already uploaded), 503 QUEUE_UNAVAILABLE (the job queue cannot be reached; a new book and its file are not kept, and the upload can be repeated). The rate limit is checked before the file is read, so a user who is over it gets 429 for any upload. 413 is answered from the declared size of the request, before the body is read; 415 also covers a file whose first bytes are not those of an EPUB or a PDF, whatever its extension.</td>
 </tr>
 </tbody>
 </table>
@@ -1041,8 +1045,8 @@ Details of the main endpoints:
 | **Path Parameters**  | id: UUID – book ID                                                                                                                                                                                    |
 | **Query Parameters** | None                                                                                                                                                                                                  |
 | **Request Body**     | N/A                                                                                                                                                                                                   |
-| **Success Response** | 200 OK – { id, title, author, source_language, file_format, status, error_code, error_message, chapters_detected, chapter_count, word_count, is_demo, active_job, usage: { input_tokens, output_tokens, cost_usd } }. active_job is { id, type, status, stage, progress } for a queued or running job, otherwise null. error_message is the message of the failed job, null unless the status is failed. cost_usd is a decimal string ("0.032000") here and in /usage. |
-| **Error Responses**  | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users)                                                                                                                               |
+| **Success Response** | 200 OK – { id, title, author, source_language, file_format, status, error_code, error_message, chapters_detected, chapter_count, word_count, is_demo, active_job, usage: { input_tokens, output_tokens, cost_usd } }. active_job is { id, type, status, stage, progress } for a queued or running processing job (process_book), otherwise null; a summary that is being generated has its own job in GET /books/{id}/summaries and does not appear here. error_message is the message of the failed job, null unless the status is failed. cost_usd is a decimal string ("0.032000") here and in /usage. |
+| **Error Responses**  | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users), 422 VALIDATION_ERROR (id is not a UUID) |
 
 | **Field** | **Value** |
 |--|--|
@@ -1053,7 +1057,7 @@ Details of the main endpoints:
 | **Query Parameters** | None |
 | **Request Body** | N/A |
 | **Success Response** | 200 OK – { chapters: [ { position, title, kind, word_count, has_notes } ] }. kind is chapter, front_matter or back_matter; has_notes tells whether the chapter notes exist. |
-| **Error Responses** | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users) |
+| **Error Responses** | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users), 422 VALIDATION_ERROR (id is not a UUID) |
 
 | **Field** | **Value** |
 |--|--|
@@ -1075,7 +1079,18 @@ Details of the main endpoints:
 | **Query Parameters** | None |
 | **Request Body** | N/A |
 | **Success Response** | 200 OK – { steps: [ { step, input_tokens, output_tokens, cost_usd } ], total: { input_tokens, output_tokens, cost_usd } }. step is map, reduce, embed or qa; only steps with at least one call are listed. |
-| **Error Responses** | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users) |
+| **Error Responses** | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users), 422 VALIDATION_ERROR (id is not a UUID) |
+
+| **Field** | **Value** |
+|--|--|
+| **Endpoint** | DELETE /api/v1/books/{id} |
+| **Description** | Delete an own book with everything derived from it (chapters, passages, summaries, questions, jobs and usage records) and its stored file (FR-015). |
+| **Auth Required** | Yes – session cookie |
+| **Path Parameters** | id: UUID – book ID |
+| **Query Parameters** | None |
+| **Request Body** | None |
+| **Success Response** | 204 No Content |
+| **Error Responses** | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users), 409 DEMO_BOOK (a demo book is deleted by no one), 409 BOOK_BUSY (a job of the book, processing or a summary, is running; the book can be deleted once it has finished; a job that only waits in the queue is deleted with the book), 422 VALIDATION_ERROR (id is not a UUID) |
 
 | **Field**            | **Value**                                                                                                                                                                                                                                                                                                     |
 |----------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -1086,7 +1101,7 @@ Details of the main endpoints:
 | **Query Parameters** | None                                                                                                                                                                                                                                                                                                          |
 | **Request Body**     | None                                                                                                                                                                                                                                                                                                          |
 | **Success Response** | 202 Accepted – { book: { id, title, status }, job: { id, status } }                                                                                                                                                                                                                                           |
-| **Error Responses**  | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users), 409 BOOK_NOT_FAILED (the book is being processed or is ready), 429 RATE_LIMITED (a retry counts towards the upload limit), 503 QUEUE_UNAVAILABLE (the job cannot be queued now; the book stays failed and the retry can be repeated) |
+| **Error Responses**  | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users), 409 BOOK_NOT_FAILED (the book is being processed or is ready), 422 VALIDATION_ERROR (id is not a UUID), 429 RATE_LIMITED (a retry counts towards the upload limit), 503 QUEUE_UNAVAILABLE (the job cannot be queued now, because the queue cannot be reached or still holds the earlier delivery of this job; the book keeps the status it had and the retry can be repeated) |
 
 <table>
 <colgroup>
@@ -1156,7 +1171,7 @@ Details of the main endpoints:
 | **Query Parameters** | None |
 | **Request Body** | { question: string (1–500 characters after trimming), language: "en" \| "cnr" } – language is the language of the answer |
 | **Success Response** | 200 OK – { id, question, answer, answerable, citations: \[ { position, chunk_id, chapter_position, chapter_title, quote, page_start } \] }. question is the trimmed text; answer contains the markers [1], [2] … of the citations, which are ordered by position; chapter_position opens the chapter reader and chunk_id the passage in it; page_start is null for EPUB. When the book does not answer the question: answerable false, no citations, and answer says so in the selected language. The question, the answer and the citations are stored (GET below). |
-| **Error Responses** | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users; demo books can be asked about), 409 BOOK_NOT_READY (the book is not processed yet, or a passage of it has no embedding yet: such a passage could not be found, and the answer could wrongly be that the book does not answer the question), 422 VALIDATION_ERROR, 429 RATE_LIMITED (30 questions per hour per user, QUESTION_RATE_LIMIT; every accepted question counts, also one that fails afterwards, as it may already have cost something), 502 LLM_UNAVAILABLE (the embedding or language model cannot be reached now, or gave invalid answers twice; the user may ask again), 502 LLM_REQUEST_FAILED (the model refuses the request, for example a wrong key or model name; asking again will not help), 500 INTERNAL_ERROR (an answer that breaks the pipeline contract). Nothing is stored when the question fails; the cost of the calls already made stays in llm_usage (step qa). |
+| **Error Responses** | 401 UNAUTHENTICATED, 404 BOOK_NOT_FOUND (also for books of other users, and when the book is deleted while the answer is being written; demo books can be asked about), 409 BOOK_NOT_READY (the book is not processed yet, or a passage of it has no embedding yet: such a passage could not be found, and the answer could wrongly be that the book does not answer the question), 422 VALIDATION_ERROR, 429 RATE_LIMITED (30 questions per hour per user, QUESTION_RATE_LIMIT; every accepted question counts, also one that fails afterwards, as it may already have cost something), 502 LLM_UNAVAILABLE (the embedding or language model cannot be reached now, or gave invalid answers twice; the user may ask again), 502 LLM_REQUEST_FAILED (the model refuses the request, for example a wrong key or model name, or a model that has no price in the price table; asking again will not help), 500 INTERNAL_ERROR (an answer that breaks the pipeline contract). Nothing is stored when the question fails; the cost of the calls already made stays in llm_usage (step qa). |
 
 | **Field** | **Value** |
 |---|---|
@@ -1178,25 +1193,25 @@ Details of the main endpoints:
 | **Query Parameters** | None                                                                                                        |
 | **Request Body**     | N/A                                                                                                         |
 | **Success Response** | 200 OK – { id, book_id, type, status, stage, progress, error_code, error_message, started_at, finished_at } |
-| **Error Responses**  | 401 UNAUTHENTICATED, 404 JOB_NOT_FOUND                                                                      |
+| **Error Responses** | 401 UNAUTHENTICATED, 404 JOB_NOT_FOUND (also for jobs of other users’ books; jobs of demo books can be read), 422 VALIDATION_ERROR (id is not a UUID) |
 
 ## 7.3 Authentication and Authorization
 
 **Status: confirmed by the mentors (Appendix E).**
 
-1.  Registration: POST /auth/register validates the input (email, password of 8 to 128 characters), stores the user with an Argon2id password hash and logs the user in: 201 Created with { id, email } and the session cookie; 409 EMAIL_TAKEN if the email is already registered.
+1.  Registration: POST /auth/register validates the input (email, password of 8 to 128 characters; the email is trimmed and put in lower case, the password is taken exactly as typed), stores the user with an Argon2id password hash and logs the user in: 201 Created with { id, email } and the session cookie; 409 EMAIL_TAKEN if the email is already registered, 422 VALIDATION_ERROR for invalid input, 429 RATE_LIMITED.
 
-2.  Login: POST /auth/login verifies the password and issues a JWT signed with HS256 that contains the user ID and an expiry time 24 hours ahead.
+2.  Login: POST /auth/login verifies the password and issues a JWT signed with HS256 that contains the user ID (sub), the time of issue (iat) and an expiry time (exp) 24 hours ahead. An unknown email and a wrong password get the same answer, 401 INVALID_CREDENTIALS.
 
-3.  The token is returned in an httpOnly, Secure, SameSite=Lax cookie named session, so page scripts cannot read it. Only in local development, which runs on plain HTTP, the cookie is set without Secure. Outside local development (ENVIRONMENT other than local, or a site address with a domain name) the API does not start with a default or short JWT secret.
+3.  The token is returned in an httpOnly, Secure, SameSite=Lax cookie named session, so page scripts cannot read it. Only in local development, which runs on plain HTTP, the cookie is set without Secure. The cookie lives as long as the token (Max-Age of 24 hours). Outside local development (ENVIRONMENT other than local, or a SITE_ADDRESS whose host is not localhost or 127.0.0.1) the API does not start with the default JWT secret or one shorter than 32 characters.
 
-4.  Every protected endpoint uses one FastAPI dependency that reads the cookie, verifies signature and expiry, and loads the user. A missing or invalid token gives 401.
+4.  Every protected endpoint uses one FastAPI dependency that reads the cookie, verifies signature and expiry, and loads the user. A missing or invalid token, or a token of a user that no longer exists, gives 401 UNAUTHENTICATED.
 
-5.  Logout: POST /auth/logout clears the cookie.
+5.  Logout: POST /auth/logout clears the cookie and answers 204 No Content; it needs a session like every protected endpoint. There is no list of issued tokens on the server, so a token that was copied before logout stays valid until it expires. This is a known limitation.
 
 6.  There is no refresh token in the MVP; after 24 hours the user logs in again. This is a known limitation.
 
-Authorisation is ownership-based, not role-based: a user can access a book, and everything derived from it, only if they own it or it is a demo book. Demo books cannot be deleted or re-processed through the API. Requests for resources of other users receive 404 so that their existence is not revealed.
+Authorisation is ownership-based, not role-based: a user can access a book, and everything derived from it, only if they own it or it is a demo book. Demo books cannot be deleted or re-processed through the API: a delete is refused for everyone (409 DEMO_BOOK), and a retry is allowed only to the owner of a book, which for a demo book is the seed account that nobody can log in to. A demo book is not closed to all writing, though: any user can ask questions about it and start a summary of it that does not exist yet. Its summaries are shared by all its readers; the questions stay each user’s own. Requests for resources of other users receive 404 so that their existence is not revealed.
 
 # 8. User Interface Design
 
@@ -1250,7 +1265,7 @@ Screens marked \[auth\] require a logged-in user; an unauthenticated request is 
 
 # 9. Technology Stack
 
-The stack follows the one suggested in the project brief, except for the LLM: the brief names the Claude API, but the mentors provide no Claude key and asked for open-source models (Appendix E). Versions are the major versions planned at the time of writing; exact versions are pinned in the lock files of the repository.
+The stack follows the one suggested in the project brief, except for the LLM: the brief names the Claude API, but the mentors provide no Claude key and asked for open-source models (Appendix E). Versions are the major versions in use; the exact versions of the frontend are pinned in package-lock.json, the backend names version ranges in pyproject.toml, and the images are named in the Dockerfiles and in docker-compose.yml.
 
 | **Layer**          | **Technology**                            | **Version**       | **Justification**                                                                                                                                   |
 |--------------------|-------------------------------------------|-------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -1258,15 +1273,15 @@ The stack follows the one suggested in the project brief, except for the LLM: th
 | Styling            | Tailwind CSS + shadcn/ui                  | 4.x               | Fast, consistent UI without writing a design system.                                                                                                |
 | Backend            | Python + FastAPI                          | 3.12 / 0.115+     | Suggested in the brief; best library support for parsing and LLM work; automatic OpenAPI docs; async I/O.                                           |
 | Validation         | Pydantic                                  | 2.x               | Request validation and validation of structured LLM output.                                                                                         |
-| Database           | PostgreSQL + pgvector                     | 17 / 0.8          | Relational data and vector search in one database; one service fewer than a dedicated vector store.                                                 |
+| Database | PostgreSQL + pgvector | 17 / 0.8 | Relational data and vector search in one database; one service fewer than a dedicated vector store. Docker Compose runs the image pgvector/pgvector:0.8.7-pg17; Railway’s pgvector template runs PostgreSQL 18 with the same pgvector 0.8.7, and a dump of it restores into 17 (docs/deploy.md). |
 | ORM and migrations | SQLAlchemy + Alembic                      | 2.x / 1.x         | Standard for FastAPI; versioned schema migrations.                                                                                                  |
-| Job queue          | ARQ + Redis                               | 0.26+ / 7.x       | Small async queue with retries; fits async FastAPI and the async LLM client.                                                                        |
-| EPUB parsing       | zipfile + BeautifulSoup + lxml            | – / 4.x / 5.x     | Reads the package (OPF), spine and navigation from the archive; XHTML to clean text. EbookLib is not used (Appendix D).                             |
+| Job queue | ARQ + Redis | 0.26+ / 7.x | Small async queue with retries; fits async FastAPI and the async LLM client. Railway’s Redis is 8.x. |
+| EPUB parsing | zipfile + BeautifulSoup + lxml | – / 4.x / 5.2+ | Reads the package (OPF), spine and navigation from the archive; XHTML to clean text. EbookLib is not used (Appendix D). |
 | PDF parsing        | PyMuPDF                                   | 1.24+             | Text with position and font size, needed to remove headers and footers and to detect headings. AGPL licence accepted by the mentors (Appendix E).   |
-| LLM                | Open-weight models through an OpenAI-compatible API (OpenAI Python SDK); Ollama locally | current | The mentors asked for open-source models. A smaller model for chapter notes and a stronger model for the book summary and Q&A; model names, server address and key are configuration. Gemma 3 (4B and 12B) are the starting defaults; the final models are chosen after a test of Montenegrin output in Week 2–3. |
-| Embeddings         | BAAI bge-m3                               | 1,024 dimensions  | Open source and multilingual, so Montenegrin questions work on English books; small enough to run on a CPU; same vector size as planned, so the schema does not change. |
+| LLM | Open-weight models through an OpenAI-compatible API (OpenAI Python SDK); Ollama locally | current | The mentors asked for open-source models. A smaller model for chapter notes and a stronger model for the book summary and Q&A; model names, server address and key are configuration. Locally the defaults are Gemma 3 (4B and 12B) in Ollama; the deployed application uses Gemma 4 through OpenRouter (google/gemma-4-26b-a4b-it for chapter notes, google/gemma-4-31b-it for the summary and the answers; docs/deploy.md). |
+| Embeddings | BAAI bge-m3 | 1,024 dimensions | Open source and multilingual, so Montenegrin questions work on English books; small enough to run on a CPU (Ollama locally); same vector size as planned, so the schema does not change. On the deployed application it is called through OpenRouter (baai/bge-m3) with one fixed provider (Appendix D). |
 | Auth               | JWT (PyJWT) + Argon2id                    | –                 | Stateless authentication; modern password hashing. Confirmed by the mentors.                                                                        |
-| Testing            | pytest, Vitest, Playwright                | –                 | Unit and integration tests for the backend; component tests; one end-to-end happy path.                                                             |
+| Testing | pytest, Playwright | – | Unit and integration tests for the backend; end-to-end tests of the interface in a real browser on the built images, with the models faked. The frontend has no unit tests of its own. |
 | Code quality       | Ruff, ESLint, Prettier                    | –                 | Consistent style, checked in CI.                                                                                                                    |
 | DevOps             | Docker Compose, GitHub Actions, Caddy, Railway | –            | Same images locally and on the demo host; CI on every pull request; Railway proposed by the mentors for hosting, with HTTPS included.                |
 | Version Control    | Git + GitHub                              | –                 | Feature branches, pull requests and review.                                                                                                         |
@@ -1374,6 +1389,26 @@ Both members are full-stack developers. Work is split into two tracks that touch
 | Team member unavailable                            | Medium          | High       | Clear contracts between tracks; pull-request reviews keep both members familiar with all code; weekly tracker shows blockers early.                                     |
 | Copyright issues with uploaded books               | Low             | High       | Uploads private to the uploader; demo library only public domain; no public launch without legal review.                                                                |
 
+## 11.4 Future Work
+
+What is deliberately left for after the presentation. None of it is needed for the Definition of Done; the stretch goals of Section 1.3 are repeated here with what the four weeks showed about them.
+
+**For the reader**
+
+- A closing message at the end of a summary: two or three sentences that say what to take from the book, as Blinkist ends its summaries. It needs a change of the summary prompt and new summaries, and the summaries of the demo books are not generated again after the faithfulness sample was taken from them (FR-016).
+- An audio version of the summary (stretch goal in 1.3). It would be one more step after the summary is stored.
+- Remembering the place in the chapter reader, so that a book opens where the user stopped.
+- More kinds of input: DOCX and plain text files, and a link to a web page. The parser contract already separates the file format from the rest of the pipeline, so a new format is a new reader behind parse_book, together with the upload check and the list of formats in the database.
+- Flashcards from the key ideas, a comparison of two books, and scanned PDFs through OCR (stretch goals in 1.3, not started).
+
+**For the system**
+
+- Keeping the finished parts of a summary between the tries of its job. Today a summary starts again on every try (Section 4.5), so the requests of a failed try are paid for again.
+- Streaming of an answer, so that the user reads it as it is written. Today the whole answer arrives at once, after about 3 seconds as a median (Section 4.1), and the application does not record that time.
+- A session that can be ended on the server: there is no refresh token, and a token stays valid until it expires even after logout (Section 7.3).
+- Slowing requests down to a known limit of the model provider, instead of only retrying after a refusal (Section 11.3, README).
+- A request log without client addresses (today there is no request log at all), and a measurement of the time of every answer, to check the targets of Section 4.1 on real use.
+
 # 12. Revision History
 
 | **Version** | **Date**   | **Author**                    | **Changes**                                    |
@@ -1389,6 +1424,7 @@ Both members are full-stack developers. Work is split into two tracks that touch
 | 1.8 | 02.12.2026 | Daris Velović | Proposal (Track B), to be agreed: embeddings through OpenRouter (baai/bge-m3) with a fixed provider instead of Ollama as one more Railway service (5.5, Appendix D). Questions are outside the cost cap per book (FR-017, Appendix D) |
 | 1.9 | 04.12.2026 | Daris Velović | Proposal (Track B), to be agreed: questions API implemented. Rate limit of 30 questions per hour per user (4.2, 7.2); POST /questions described in full: 409 BOOK_NOT_READY also for a ready book with a passage without an embedding, 502 LLM_REQUEST_FAILED for a request the model refuses, 500 INTERNAL_ERROR, nothing stored on failure (7.2); response of GET /questions defined: the user’s own questions with citations, the latest 100, oldest first (7.2); 502 added to the standard status codes (7.1) |
 | 1.10 | 07.12.2026 | Dino Đerekerac | Proposal (Track A), to be agreed: Q&A evaluated on 30 questions over three books (docs/reports/week3-qa.md). Embeddings: batches of 32, the same model and provider for chunks and questions, vectors scaled to length 1 (FR-010). Answers: the citation check with normalised quotation marks and dashes keeps the chunk's original quote, a statement without a verified citation is removed, the context budget (context − 1,450 tokens for the passages), and no distance threshold, because the calibration showed overlapping distances (FR-011). Questions (step qa) are outside the cost cap per book and protected by the rate limit of 30 questions per hour per user and the credit limit on the API key (FR-017) |
+| 1.11 | 09.12.2026 | Daris Velović | Proposal (Track B), to be agreed: sections 4, 5, 6, 7 and 9 compared with the code on main and corrected where they said something else; no behaviour changes. 4.1: measurements on the deployed application next to the targets (processing 82–348 s, a 5-minute summary 21–52 s, a 15-minute summary 91–234 s, three of six over the 2-minute target; an answer in 3.3 s as a median and 8.1 s at the 95th percentile, over 30 questions). 4.2: no CORS configuration because there is one origin; the access log is turned off so that client addresses are not kept, and what still reaches the logs (a chapter title in one error message); where the client address comes from on Railway. 4.3: the worker’s concurrency is a constant, API and worker are scaled together on Railway. 4.5: tries and waits of a model call and of a job; processing continues where it stopped but a summary starts again on every try; abandoned jobs; what the daily dump is and what it does not cover. 4.6, 5.1, 5.3: packages instead of a service layer, the four CI jobs, where settings, prices and constants are; the LLM client does not hold prompts or validation. 5.4: the pipeline contract next to the parser contract. 5.5: deployed since 01.12.2026, PostgreSQL 18 and Redis 8 on Railway, migrations as the pre-deploy command. 6.2, 6.3: source_language comes from the file’s metadata and is not detected; jobs.params holds summary_id; CHECK constraints, defaults, lengths and ordinary indexes that were missing; llm_usage has one record per answered call; how a quote is compared and what is stored; when a book cannot be deleted (DEMO_BOOK, BOOK_BUSY). 7.1–7.3: 405 and the errors every endpoint can give; details of VALIDATION_ERROR; a table for DELETE /books/{id}; active_job is a processing job only; the 200 answer of a repeated upload; 503 cases of upload and retry; register, logout, me and health; token contents, the rule for the JWT secret, no revocation at logout; what any user may do with a demo book. 9: no Vitest (the frontend has end-to-end tests only), Gemma 4 through OpenRouter on the deployed application, no lock file for the backend. 11.4 (shared section): future work listed, from the stretch goals of 1.3, the known limitations and the comparison with Blinkist and ElevenReader |
 
 # Appendices
 
@@ -1519,3 +1555,4 @@ Open:
 |--------|--------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------|
 | 8      | Railway has no GPUs, so the models must run at a hosting provider of open-weight models (for example Groq, OpenRouter or Together), whose free tiers allow about one book per day. Is a small budget or a provider key available, or should the team stay on free tiers? | Free tiers; demo books processed in advance and cached; Ollama on a developer machine as a fallback for processing |
 | 9      | Who pays for the Railway usage during the programme (trial credit, team account, or a Coinis account)?             | The team starts on a trial or Hobby account; the mentors are told the expected monthly cost                          |
+| 10     | A user who uploads the same file as a demo book gets a separate copy: it is processed and summarised again, so the same book is paid for twice. Should an upload that is identical to a demo book open the demo book instead? (Results are not shared between ordinary users' uploads, for privacy, Appendix D.) | Separate copies, as in FR-014 (results cached per user and book); each copy stays under the cost limit per book (FR-017) |

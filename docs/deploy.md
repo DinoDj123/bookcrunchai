@@ -4,11 +4,40 @@ The mentors proposed [Railway](https://railway.com) for the demo (specification 
 Railway builds the services from the Dockerfiles in this repository and deploys `main` on every
 push. Docker Compose (`docker-compose.yml`) is for local development only.
 
-> **Status (08.12.2026): deployed, and the demo flow checked with real models.** The application
-> runs at <https://proxy-production-43ff3358.up.railway.app>, in the Railway project `bookcrunch`,
-> since 01.12.2026. On 08.12.2026 `backend` runs `main` at `21075c1` and `frontend` at `6393f24`
-> (Railway's list of deployments; the merges after `21075c1` changed nothing in `backend/`),
-> `/api/v1/health` answers 200 through the proxy and the first page loads.
+> **Status (10.12.2026): deployed, and every requirement FR-001 to FR-016 tried on it.** The
+> application runs at <https://proxy-production-43ff3358.up.railway.app>, in the Railway project
+> `bookcrunch`, since 01.12.2026. On 10.12.2026 `backend` runs `main` at `2452aaf` (the merge of
+> #82) and `frontend` at `c704cb3` (the merge of #80; the merges after it changed nothing in
+> `frontend/`), by Railway's list of deployments.
+>
+> **Checked on Railway (10.12.2026):**
+>
+> - **A light check after each merge that deployed `backend`**, #76 (`918a1f3`) and #82
+>   (`2452aaf`): the deployment succeeded, `/api/v1/health` and the pages `/` and `/login` answer
+>   200, a test account logs in (`/auth/login`, `/auth/me`), the three demo books are `ready`, and
+>   the log of the new deployment shows the API and the worker started, with no error. After #76
+>   a question about *Meditations* was answered in 4.2 s with 2 citations, and the backend log had
+>   no access-log line (the access log is off since #76, specification 4.2). After #82 a PDF
+>   without a title in its metadata kept the title of its upload (`bez-poglavlja`, not a UUID;
+>   issue #74) and was ready in 20 s; the test book was deleted afterwards.
+> - **FR-001 to FR-016 through the API** (`backend` at `918a1f3`, two new accounts, one book of
+>   each kind; the steps and the results are outside the repository, in the walkthrough notes of
+>   10.12.2026). Everything behaved as the specification says, except the language of an answer:
+>   a question in Montenegrin with the answer language English was answered in Montenegrin, 3
+>   times out of 3 (issue #83, FR-011). Measured on the way: *The Prince* (PDF, 47,574 words)
+>   processed in 113 s, with no page number, running footer or hyphen split left in the chapter
+>   text; a scanned PDF failed in 4 s with `NO_TEXT_LAYER`; the same file uploaded again returned
+>   the same book and no new job; the 5-minute summary in 33 s (English) and 34 s (Montenegrin,
+>   at the first try this time, issue #60), and in 0.6 s when asked again, with no new usage;
+>   answers in 1.7 to 9.5 s, and a refusal in 1.1 s; another user's book and its questions 404; a
+>   PDF without chapters split into Part 1 to 3 with `chapters_detected = false`. Cost: 0.0237 USD
+>   for *The Prince* with both 5-minute summaries and 8 questions, 0.0022 USD for the book without
+>   chapters. Not covered by the API: what only the browser shows (redirects, labels, the reader
+>   and its highlighted quote, the counter of the question box).
+> - **The time of an answer** (09.12.2026): 30 questions about the three demo books, 3.3 s as a
+>   median and 8.1 s at the 95th percentile, measured from a developer machine over the whole
+>   request (specification 4.1). The first question after a day without use took 17.3 s, so ask
+>   one question before a demo.
 >
 > **Checked on Railway (07–08.12.2026):**
 >
@@ -30,8 +59,9 @@ push. Docker Compose (`docker-compose.yml`) is for local development only.
 >
 > **Not checked on Railway yet:** a restore on Railway itself (on 08.12.2026 the daily dumps were
 > checked and a dump from Railway was restored on a developer machine: Backups below); a job
-> interrupted by a deployment (Deploying below); and the settings of the services other than the
-> variables (the pre-deploy command, the health check).
+> interrupted by a deployment (Deploying below); the settings of the services other than the
+> variables (the pre-deploy command, the health check); and the demo flow (`npm run e2e:live`)
+> on the version of the freeze: it last ran on 08.12.2026, before #76, #80 and #82.
 >
 > Three other Railway projects are also connected to the repository. Each has one service,
 > `bookcrunchai`, built from the repository root, which fails on every push: those are the red
@@ -448,4 +478,6 @@ applied with Deploy; backups can be restored only within the same project and en
   summaries again (once per run). Run it again after a deployment that adds a processing stage
   (for example embeddings), so the demo books get it too.
 - Feature freeze on 11.12.2026: after it, only fixes are merged to `main`, because every merge
-  deploys.
+  deploys. After each merge, wait for the deployment (`railway deployment list ... -s backend`)
+  and do the light check of the Status above: health, the two pages, a log-in, the demo books
+  `ready`, the new deployment's log without errors. No merge on the day of the presentation.

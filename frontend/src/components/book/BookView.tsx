@@ -185,7 +185,9 @@ export function BookView() {
         )}
       </header>
 
-      <ProcessingStatus book={book} job={job} retrying={retrying} onRetry={retry} />
+      {/* The key gives every book its own status: what it remembers of one book's processing
+          (the chapter count, that it has just finished) must not be shown for another. */}
+      <ProcessingStatus key={book.id} book={book} job={job} retrying={retrying} onRetry={retry} />
 
       <Tabs value={tab} onValueChange={setTab} className="gap-4">
         <TabsList className="h-10! w-full sm:w-fit">

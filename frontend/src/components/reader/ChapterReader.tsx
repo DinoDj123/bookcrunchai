@@ -198,6 +198,8 @@ export function ChapterReader() {
   const cited = citedFrom(search);
   const [chapter, setChapter] = useState<ChapterText | null>(null);
   const [bookTitle, setBookTitle] = useState<string | null>(null);
+  // False when the parser found no chapters and cut the book into parts (FR-005).
+  const [chaptersDetected, setChaptersDetected] = useState(true);
   // The book's chapters, for the list beside the text and for "Chapter 2 of 16". An extra: the
   // chapter is shown without them if they cannot be read.
   const [chapters, setChapters] = useState<Chapter[] | null>(null);
@@ -213,6 +215,7 @@ export function ChapterReader() {
         if (ignore) return;
         setChapter(loadedChapter);
         setBookTitle(book.title);
+        setChaptersDetected(book.chapters_detected);
       })
       .catch((caught) => {
         if (!ignore) setError(errorMessage(caught));
@@ -282,7 +285,9 @@ export function ChapterReader() {
   const place = proper.findIndex((entry) => entry.position === chapter.position);
   const label =
     KIND_LABEL[chapter.kind] ??
-    (place >= 0 ? `Chapter ${place + 1} of ${proper.length}` : "Chapter");
+    (place >= 0
+      ? `${chaptersDetected ? "Chapter" : "Part"} ${place + 1} of ${proper.length}`
+      : "Chapter");
 
   const fromAnswer = Boolean(cited?.questionId);
 

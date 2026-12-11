@@ -1,6 +1,6 @@
 "use client";
 
-import { LightbulbIcon } from "lucide-react";
+import { ClockIcon, LightbulbIcon } from "lucide-react";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
@@ -12,10 +12,15 @@ function langOf(summary: Summary): string {
   return summary.language === "cnr" ? "cnr-Latn" : "en";
 }
 
-/** "1,104 words · about 5 min", for the bar above the summary. */
-export function summaryStats(summary: Summary): string {
+/** "7 key ideas · 1,104 words · about 5 min to read", the line above the overview. */
+function summaryNumbers(summary: Summary): string {
   const minutes = Math.max(1, Math.round(summary.word_count / WORDS_PER_MINUTE));
-  return `${summary.word_count.toLocaleString("en")} words · about ${minutes} min`;
+  const ideas = summary.key_ideas.length;
+  return [
+    ...(ideas > 0 ? [`${ideas} key ${ideas === 1 ? "idea" : "ideas"}`] : []),
+    `${summary.word_count.toLocaleString("en")} words`,
+    `about ${minutes} min to read`,
+  ].join(" · ");
 }
 
 /** Text from the model as paragraphs: a blank line starts a new one. */
@@ -41,6 +46,11 @@ export function SummaryBody({ summary }: { summary: Summary }) {
   return (
     <div className="flex flex-col gap-8 px-4 pt-5 pb-3 sm:px-10 sm:pt-8 sm:pb-6">
       <section aria-labelledby="summary-overview" className="flex flex-col gap-3.5">
+        {/* What the reader gets, before the text: how many key ideas and how long it takes. */}
+        <p className="text-muted-foreground flex items-center gap-1.5 text-[0.8125rem]">
+          <ClockIcon aria-hidden="true" className="size-3.5 shrink-0" />
+          {summaryNumbers(summary)}
+        </p>
         <h2 id="summary-overview" className="font-serif text-[1.375rem] font-semibold">
           Overview
         </h2>

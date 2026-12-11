@@ -15,10 +15,16 @@ const KIND_LABEL: Record<string, string> = {
   back_matter: "Back matter",
 };
 
+type Props = {
+  bookId: string;
+  /** False when the parser found no chapters and cut the book into parts instead (FR-005). */
+  chaptersDetected: boolean;
+};
+
 /** The table of contents (FR-005). Every entry opens its chapter in the reader. Every chapter has
  *  the id `chapter-<position>`, so /books/<id>#chapter-3 leads to the third entry: the reader's
  *  back link returns there (see lib/chapter-anchor.ts). */
-export function ContentsTab({ bookId }: { bookId: string }) {
+export function ContentsTab({ bookId, chaptersDetected }: Props) {
   const [chapters, setChapters] = useState<Chapter[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const anchor = useChapterAnchor();
@@ -68,33 +74,43 @@ export function ContentsTab({ bookId }: { bookId: string }) {
   }
 
   return (
-    <ol className="panel divide-y overflow-hidden">
-      {chapters.map((chapter) => {
-        const id = chapterAnchor(chapter.position);
-        return (
-          <li
-            key={chapter.position}
-            id={id}
-            aria-current={anchor === id ? "location" : undefined}
-            className={cn(
-              "flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 sm:px-5",
-              anchor === id && "bg-accent-softer",
-            )}
-          >
-            <Link
-              href={`/books/${bookId}/chapters/${chapter.position}`}
-              className="min-w-0 text-base break-words hover:underline hover:underline-offset-4"
+    <div className="flex flex-col gap-3">
+      {/* Without it "Part 1", "Part 2" look like the book's own division, and the summary and the
+          key ideas are built on these parts. */}
+      {!chaptersDetected && (
+        <p className="text-muted-foreground text-sm">
+          Chapters were not detected in this book. It is divided into parts of about 5,000 words
+          instead.
+        </p>
+      )}
+      <ol className="panel divide-y overflow-hidden">
+        {chapters.map((chapter) => {
+          const id = chapterAnchor(chapter.position);
+          return (
+            <li
+              key={chapter.position}
+              id={id}
+              aria-current={anchor === id ? "location" : undefined}
+              className={cn(
+                "flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 sm:px-5",
+                anchor === id && "bg-accent-softer",
+              )}
             >
-              <span className="text-muted-foreground mr-2 tabular-nums">{chapter.position}.</span>
-              <span className="text-primary">{chapter.title}</span>
-            </Link>
-            <span className="text-muted-foreground text-sm">
-              {KIND_LABEL[chapter.kind] && `${KIND_LABEL[chapter.kind]} · `}
-              {chapter.word_count.toLocaleString("en")} words
-            </span>
-          </li>
-        );
-      })}
-    </ol>
+              <Link
+                href={`/books/${bookId}/chapters/${chapter.position}`}
+                className="min-w-0 text-base break-words hover:underline hover:underline-offset-4"
+              >
+                <span className="text-muted-foreground mr-2 tabular-nums">{chapter.position}.</span>
+                <span className="text-primary">{chapter.title}</span>
+              </Link>
+              <span className="text-muted-foreground text-sm">
+                {KIND_LABEL[chapter.kind] && `${KIND_LABEL[chapter.kind]} · `}
+                {chapter.word_count.toLocaleString("en")} words
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }

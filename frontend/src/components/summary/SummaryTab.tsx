@@ -1,16 +1,16 @@
 "use client";
 
-import { ClockIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { CrunchAnimation } from "@/components/summary/CrunchAnimation";
 import { OptionGroup } from "@/components/summary/OptionGroup";
-import { SummaryBody, SummarySide, summaryStats } from "@/components/summary/SummaryView";
+import { SummaryBody, SummarySide } from "@/components/summary/SummaryView";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, errorMessage } from "@/lib/api";
 import { type ActiveJob, getJob, POLL_INTERVAL_MS } from "@/lib/books";
+import { OUTPUT_LANGUAGES, useOutputLanguage } from "@/lib/output-language";
 import {
   findSummary,
   isQueued,
@@ -24,11 +24,6 @@ import { cn } from "@/lib/utils";
 const LENGTHS = [
   { value: "5min", label: "5 minutes" },
   { value: "15min", label: "15 minutes" },
-] as const;
-
-const LANGUAGES = [
-  { value: "en", label: "English" },
-  { value: "cnr", label: "Montenegrin" },
 ] as const;
 
 const GENERATION_FAILED = "The summary could not be generated.";
@@ -275,7 +270,8 @@ type Props = {
  *  and the summary for that choice. */
 export function SummaryTab({ bookId, bookReady, processing = false, onAsk }: Props) {
   const [length, setLength] = useState<SummaryLength>("5min");
-  const [language, setLanguage] = useState<SummaryLanguage>("en");
+  // One choice for the whole book page: the Ask tab shows and changes the same one.
+  const [language, setLanguage] = useOutputLanguage();
   // The ready summary on screen, as SummaryFor reports it; null while there is none.
   const [summary, setSummary] = useState<Summary | null>(null);
   // For a moment after a new choice the report is still the one of the choice before.
@@ -310,16 +306,10 @@ export function SummaryTab({ bookId, bookReady, processing = false, onAsk }: Pro
           <OptionGroup
             legend="Language"
             variant="chips"
-            options={LANGUAGES}
+            options={OUTPUT_LANGUAGES}
             value={language}
             onChange={setLanguage}
           />
-          {shown && (
-            <p className="text-muted-foreground flex items-center gap-1.5 text-[0.8125rem] max-sm:w-full sm:ml-auto">
-              <ClockIcon aria-hidden="true" className="size-3.5" />
-              {summaryStats(shown)}
-            </p>
-          )}
         </div>
         <SummaryFor
           key={`${length}/${language}`}

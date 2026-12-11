@@ -130,10 +130,15 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
           accept={UPLOAD_EXTENSIONS.join(",")}
           disabled={uploading}
           onChange={handleChoose}
-          aria-describedby={problem ? "upload-problem" : undefined}
+          aria-describedby={problem ? "upload-note upload-problem" : "upload-note"}
           className="sr-only"
         />
       </label>
+      {/* Outside the label, so it is the description of the file input and not part of its name.
+          The second sentence is FR-015: every book query is filtered by owner. */}
+      <p id="upload-note" className="text-muted-foreground text-center text-[0.8125rem]">
+        Upload only books you have the right to use. Your books are never visible to other users.
+      </p>
       {/* Always in the page, so that a screen reader announces the text when it appears. */}
       <p id="upload-problem" role="alert" className="text-destructive text-sm empty:hidden">
         {problem}

@@ -286,7 +286,7 @@ export function BookView() {
           />
         </TabsContent>
         <TabsContent value="contents">
-          <ContentsTab bookId={book.id} />
+          <ContentsTab bookId={book.id} chaptersDetected={book.chapters_detected} />
         </TabsContent>
         <TabsContent value="cost">
           <CostTab bookId={book.id} />

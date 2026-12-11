@@ -120,8 +120,7 @@ async function summary(page: Page, language: Language) {
 
   const section = page.getByRole("region", { name: "Overview" });
   const text = collapse(await section.locator("[lang]").innerText());
-  // The word count stands in the bar above the summary since the redesign, not in the overview.
-  note(`  ${collapse(await page.getByText(/words · about/).innerText())}`);
+  note(`  ${collapse(await section.getByText(/words · about/).innerText())}`);
   note(`  starts: ${text.slice(0, 300)}`);
   expect.soft(text.length, "the overview has text").toBeGreaterThan(200);
   if (language === "cnr") {
@@ -211,7 +210,9 @@ test("the demo flow on the deployed application, with real models", async ({ pag
     bookId = new URL(page.url()).pathname.split("/").pop()!;
     note(`book page: ${page.url()}`);
 
-    const ready = page.getByText("Ready", { exact: true });
+    // Only what is on the screen: Next.js keeps the library page in the document, hidden (React
+    // Activity), and every ready demo book there has its own "Ready".
+    const ready = page.getByText("Ready", { exact: true }).filter({ visible: true });
     const failed = page.getByText("Processing failed");
     await timed("processing (parse, chunk, embed, chapter notes)", async () => {
       await expect(ready.or(failed).first()).toBeVisible({ timeout: PROCESS_TIMEOUT });

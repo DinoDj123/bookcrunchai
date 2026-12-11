@@ -255,7 +255,9 @@ export function BookView() {
           (the chapter count, that it has just finished) must not be shown for another. */}
       <ProcessingStatus key={book.id} book={book} job={job} retrying={retrying} onRetry={retry} />
 
-      <Tabs value={tab} onValueChange={setTab} className="gap-5">
+      {/* While the book is processed there is nothing behind the other tabs yet: they are
+          switched off, and the Summary tab says what is being waited for. */}
+      <Tabs value={inProgress ? "summary" : tab} onValueChange={setTab} className="gap-5">
         {/* On a narrow screen the row scrolls sideways if the four tabs do not fit. */}
         <TabsList
           variant="line"
@@ -264,18 +266,22 @@ export function BookView() {
           <BookTab value="summary" icon={TextIcon}>
             Summary
           </BookTab>
-          <BookTab value="contents" icon={ListIcon}>
+          <BookTab value="contents" icon={ListIcon} disabled={inProgress}>
             Contents
           </BookTab>
-          <BookTab value="cost" icon={CircleDollarSignIcon}>
+          <BookTab value="cost" icon={CircleDollarSignIcon} disabled={inProgress}>
             Cost
           </BookTab>
-          <BookTab value="ask" icon={MessageCircleIcon}>
+          <BookTab value="ask" icon={MessageCircleIcon} disabled={inProgress}>
             Ask
           </BookTab>
         </TabsList>
         <TabsContent value="summary">
-          <SummaryTab bookId={book.id} bookReady={book.status === "ready"} />
+          <SummaryTab
+            bookId={book.id}
+            bookReady={book.status === "ready"}
+            processing={inProgress}
+          />
         </TabsContent>
         <TabsContent value="contents">
           <ContentsTab bookId={book.id} />

@@ -239,19 +239,30 @@ type Props = {
   bookId: string;
   /** Summaries are built from the chapter notes, so only a processed book can have one. */
   bookReady: boolean;
+  /** The book is being processed: the place of the summary is drawn while it is waited for. */
+  processing?: boolean;
 };
 
 /** The Summary tab of the book page (section 8.1, UC-002): the choice of length and language,
  *  and the summary for that choice. */
-export function SummaryTab({ bookId, bookReady }: Props) {
+export function SummaryTab({ bookId, bookReady, processing = false }: Props) {
   const [length, setLength] = useState<SummaryLength>("5min");
   const [language, setLanguage] = useState<SummaryLanguage>("en");
 
   if (!bookReady) {
     return (
-      <p className="text-muted-foreground text-base">
-        A summary can be generated once the book has been processed.
-      </p>
+      <div className="flex flex-col gap-3.5">
+        {processing && (
+          <div aria-hidden="true" className="panel flex flex-col gap-3 p-5 sm:p-7">
+            <div className="bg-surface h-4 w-[22%] rounded" />
+            <div className="bg-surface h-3 w-[92%] rounded" />
+            <div className="bg-surface h-3 w-[64%] rounded" />
+          </div>
+        )}
+        <p className="text-muted-foreground text-center text-sm">
+          A summary can be generated once the book has been processed.
+        </p>
+      </div>
     );
   }
 

@@ -25,6 +25,9 @@ x-e2e-backend: &e2e-backend
     BOOKCRUNCH_SUMMARY: fake
     BOOKCRUNCH_EMBEDDINGS: fake
     BOOKCRUNCH_QA: fake
+    # Every e2e spec registers its own user, and six specs in about 45 s go over the production
+    # limit of 5 registrations a minute from one address. Production keeps 5.
+    REGISTER_RATE_LIMIT: "50"
 
 services:
   proxy:

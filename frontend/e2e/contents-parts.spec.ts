@@ -21,7 +21,10 @@ test("the contents say when the chapters of a book were not detected", async ({ 
     await expect(page.getByRole("heading", { name: "My books" })).toBeVisible();
     await page.locator('input[type="file"]').setInputFiles(BOOK);
     await page.waitForURL(/\/books\/[0-9a-f-]+$/);
-    await expect(page.getByText("Ready", { exact: true })).toBeVisible({ timeout: 120_000 });
+    // Only what is on the screen: Next.js keeps the library page in the document, hidden (React
+    // Activity), and every ready demo book there has its own "Ready".
+    const ready = page.getByText("Ready", { exact: true }).filter({ visible: true });
+    await expect(ready).toBeVisible({ timeout: 120_000 });
   });
 
   const note = page.getByText("Chapters were not detected in this book.");

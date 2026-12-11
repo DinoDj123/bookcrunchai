@@ -102,10 +102,11 @@ export function BookCover({
       </span>
       <span
         className={cn(
-          "font-serif leading-[1.15] wrap-anywhere hyphens-auto",
+          "font-serif wrap-anywhere hyphens-auto",
           small
             ? "line-clamp-4 text-[0.6875rem] font-semibold sm:text-sm"
             : "line-clamp-5 text-[1.1875rem] sm:text-[1.375rem]",
+          "leading-[1.15]",
           look.title,
         )}
       >

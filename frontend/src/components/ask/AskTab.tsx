@@ -4,6 +4,7 @@ import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState 
 import { toast } from "sonner";
 
 import { AnswerView } from "@/components/ask/AnswerView";
+import { useUser } from "@/components/auth/AuthGate";
 import { OptionGroup } from "@/components/summary/OptionGroup";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -104,6 +105,12 @@ export function AskTab({ bookId, bookStatus }: Props) {
   const [focused, setFocused] = useState<string | null>(() =>
     typeof window === "undefined" ? null : currentQuestionAnchor(),
   );
+  // The answer whose sources are shown, by its anchor: the one the user chose, the newest one,
+  // or the one in the address. With none of these, the last answer that has sources.
+  const [chosen, setChosen] = useState<string | null>(focused);
+  const lastWithSources = history?.findLast((asked) => asked.answerable);
+  const selected = chosen ?? (lastWithSources ? questionAnchor(lastWithSources.id) : null);
+  const initial = useUser().email.charAt(0).toUpperCase();
   // A ref, not state: a double click sends two events before React renders the disabled button.
   const sending = useRef(false);
   const fieldId = useId();
@@ -146,6 +153,7 @@ export function AskTab({ bookId, bookStatus }: Props) {
       setHistory((current) => [...(current ?? []), asked]);
       setQuestion("");
       setFocused(questionAnchor(answer.id));
+      setChosen(questionAnchor(answer.id));
     } catch (caught) {
       const failed = failureFor(caught);
       if (failed.retry) {
@@ -179,17 +187,19 @@ export function AskTab({ bookId, bookStatus }: Props) {
 
   const notReady = notReadyText(bookStatus);
 
+  // Two columns from 1024 px: the questions and the box for a new one in the first, the sources
+  // of the selected answer in the second (AnswerView). Everything else stays in the first.
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_22.5rem] lg:gap-x-5">
       {/* Shown next to the answers, not instead of them: a question asked after the history failed
           to load has its answer in `history`, and that answer must be seen. */}
       {loadError && (
-        <Alert variant="destructive">
+        <Alert variant="destructive" className="lg:col-start-1">
           <AlertTitle>The earlier questions could not be loaded</AlertTitle>
           <AlertDescription>{loadError}</AlertDescription>
           <Button
             variant="outline"
-            className="mt-2 h-9 w-fit"
+            className="text-foreground mt-2 h-9 w-fit px-3.5 font-semibold"
             onClick={() => {
               setLoadError(null);
               setAttempt((count) => count + 1);
@@ -201,22 +211,32 @@ export function AskTab({ bookId, bookStatus }: Props) {
       )}
 
       {history === null && !loadError && (
-        <Skeleton className="h-32 w-full" aria-label="Loading the earlier questions" />
+        <div className="panel p-5 lg:col-start-1">
+          <Skeleton className="h-32 w-full" aria-label="Loading the earlier questions" />
+        </div>
       )}
 
       {history !== null && history.length > 0 && (
-        <section aria-label="Earlier questions" className="flex flex-col gap-4">
+        <section
+          aria-label="Earlier questions"
+          className="flex flex-col gap-4 lg:col-span-2 lg:grid lg:grid-cols-subgrid"
+        >
           {history.map((asked) => (
             <AnswerView
               key={asked.id}
               bookId={bookId}
               answer={asked}
               language={asked.language}
-              current={focused === questionAnchor(asked.id)}
+              initial={initial}
+              selected={selected === questionAnchor(asked.id)}
+              onSelect={() => setChosen(questionAnchor(asked.id))}
               // Next.js keeps this page's state while the reader is open (React Activity) and
               // shows it again on Back, running the effects again: the scroll below then brings
               // this answer into view.
-              onOpenCitation={() => setFocused(questionAnchor(asked.id))}
+              onOpenCitation={() => {
+                setFocused(questionAnchor(asked.id));
+                setChosen(questionAnchor(asked.id));
+              }}
             />
           ))}
         </section>
@@ -226,37 +246,58 @@ export function AskTab({ bookId, bookStatus }: Props) {
         <section
           aria-label="Answering"
           aria-busy="true"
-          className="bg-surface flex flex-col gap-3 rounded-lg p-4"
+          className="panel p-4 sm:px-6 sm:py-5.5 lg:col-start-1"
         >
-          <p className="text-base font-medium break-words whitespace-pre-line">
-            {pending.question}
-          </p>
-          <p className="text-sm" aria-live="polite">
-            Finding the passages and writing the answer…
-          </p>
-          <div
-            role="progressbar"
-            aria-label="Writing the answer"
-            className="relative h-2 w-full overflow-hidden rounded-full bg-white"
-          >
-            <div className="bg-primary motion-safe:animate-indeterminate absolute inset-y-0 left-0 w-1/3 rounded-full motion-reduce:w-full motion-reduce:opacity-30" />
+          <div className="mb-3.5 flex items-start gap-3">
+            <span
+              aria-hidden="true"
+              className="bg-accent-soft text-primary flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-bold"
+            >
+              {initial}
+            </span>
+            <p className="mt-px font-serif text-[1.1875rem] leading-snug font-semibold break-words whitespace-pre-line">
+              {pending.question}
+            </p>
           </div>
-          <p className="text-muted-foreground text-sm">This usually takes up to 15 seconds.</p>
+          <div className="flex flex-col gap-3 sm:ml-10">
+            <p className="text-primary text-sm font-semibold" aria-live="polite">
+              Finding the passages and writing the answer…
+            </p>
+            <div
+              role="progressbar"
+              aria-label="Writing the answer"
+              className="bg-surface relative h-1 w-full overflow-hidden rounded-full"
+            >
+              <div className="bg-primary motion-safe:animate-indeterminate absolute inset-y-0 left-0 w-1/3 rounded-full motion-reduce:w-full motion-reduce:opacity-30" />
+            </div>
+            {/* The place of the answer, drawn while it is written. */}
+            <div aria-hidden="true" className="flex flex-col gap-2.5 pt-1">
+              <div className="bg-surface h-3 w-[94%] rounded" />
+              <div className="bg-surface h-3 w-[82%] rounded" />
+              <div className="bg-surface h-3 w-[58%] rounded" />
+            </div>
+            <p className="text-muted-foreground text-[0.8125rem]">
+              This usually takes up to 15 seconds.
+            </p>
+          </div>
         </section>
       )}
 
       {failure && (
-        <Alert variant="destructive" aria-live="assertive">
+        <Alert variant="destructive" aria-live="assertive" className="lg:col-start-1">
           <AlertTitle>{failure.title}</AlertTitle>
           <AlertDescription>{failure.message}</AlertDescription>
         </Alert>
       )}
 
       {notReady ? (
-        <p className="text-muted-foreground text-base">{notReady}</p>
+        <p className="panel text-muted-foreground p-5 text-base lg:col-start-1">{notReady}</p>
       ) : (
-        <form onSubmit={submit} className="flex flex-col gap-3">
-          <label htmlFor={fieldId} className="text-base font-medium">
+        <form
+          onSubmit={submit}
+          className="panel flex flex-col gap-3 p-4 shadow-[0_8px_24px_-12px_rgb(43_53_80/0.2)] lg:col-start-1"
+        >
+          <label htmlFor={fieldId} className="text-sm font-bold">
             {history?.length ? "Ask another question" : "Ask a question about this book"}
           </label>
           <textarea
@@ -264,31 +305,36 @@ export function AskTab({ bookId, bookStatus }: Props) {
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
             onKeyDown={onKeyDown}
-            rows={3}
-            placeholder="For example: What does the author say about…?"
+            rows={2}
+            placeholder="What does the book say about…"
             aria-describedby={hintId}
             aria-invalid={length > MAX_QUESTION_LENGTH || undefined}
-            className="border-input placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 w-full resize-y rounded-lg border bg-transparent px-3 py-2 text-base outline-none focus-visible:ring-3 aria-invalid:ring-3"
+            className="border-input placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 w-full resize-y rounded-lg border bg-transparent px-3.5 py-3 text-base outline-none focus-visible:ring-3 aria-invalid:ring-3"
           />
-          <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
             <OptionGroup
               legend="Answer in"
+              variant="chips"
               options={OUTPUT_LANGUAGES}
               value={language}
               onChange={setLanguage}
             />
-            <div className="flex items-center gap-4">
+            <div className="ml-auto flex items-center gap-3">
               <span
                 id={hintId}
                 className={cn(
-                  "text-sm tabular-nums",
+                  "text-[0.8125rem] tabular-nums",
                   length > MAX_QUESTION_LENGTH ? "text-destructive" : "text-muted-foreground",
                 )}
               >
                 {length}/{MAX_QUESTION_LENGTH}
                 <span className="sr-only"> characters</span>
               </span>
-              <Button type="submit" className="h-10 px-4" disabled={pending !== null || !!problem}>
+              <Button
+                type="submit"
+                className="h-10 px-4.5 font-semibold"
+                disabled={pending !== null || !!problem}
+              >
                 {pending ? "Answering…" : "Ask"}
               </Button>
             </div>

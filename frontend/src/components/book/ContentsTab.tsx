@@ -58,10 +58,16 @@ export function ContentsTab({ bookId, chaptersDetected }: Props) {
       </Alert>
     );
   }
-  if (!chapters) return <Skeleton className="h-40 w-full" />;
+  if (!chapters) {
+    return (
+      <div className="panel p-5">
+        <Skeleton className="h-40 w-full" />
+      </div>
+    );
+  }
   if (chapters.length === 0) {
     return (
-      <p className="text-muted-foreground">
+      <p className="panel text-muted-foreground p-5 text-base">
         The chapters appear here once the book has been processed.
       </p>
     );
@@ -77,7 +83,7 @@ export function ContentsTab({ bookId, chaptersDetected }: Props) {
           instead.
         </p>
       )}
-      <ol className="divide-y rounded-lg border">
+      <ol className="panel divide-y overflow-hidden">
         {chapters.map((chapter) => {
           const id = chapterAnchor(chapter.position);
           return (
@@ -86,8 +92,8 @@ export function ContentsTab({ bookId, chaptersDetected }: Props) {
               id={id}
               aria-current={anchor === id ? "location" : undefined}
               className={cn(
-                "flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3",
-                anchor === id && "bg-surface",
+                "flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 sm:px-5",
+                anchor === id && "bg-accent-softer",
               )}
             >
               <Link

@@ -1,6 +1,6 @@
 "use client";
 
-import { UploadIcon } from "lucide-react";
+import { PlusIcon, UploadIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -61,20 +61,70 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
           event.preventDefault(); // without this the browser opens the file instead
           setDragging(true);
         }}
-        onDragLeave={() => setDragging(false)}
+        onDragLeave={(event) => {
+          // Moving over a child of the area also "leaves" it; only leaving the area counts.
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+        }}
         onDrop={handleDrop}
         className={cn(
-          "bg-surface flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-8 text-center",
+          "bg-background flex cursor-pointer flex-col items-center justify-center gap-4 rounded-lg border-2 border-dashed px-5 py-7 text-center sm:min-h-[23.75rem] sm:gap-5.5 sm:px-8 sm:py-10",
           "border-input focus-within:border-ring focus-within:ring-ring/50 focus-within:ring-3",
-          dragging && "border-primary bg-primary/5",
+          dragging && "border-primary bg-accent-softer",
           uploading && "cursor-progress opacity-70",
         )}
       >
-        <UploadIcon aria-hidden="true" className="text-subtle size-6" />
-        <span className="font-medium">
-          {uploading ? "Uploading…" : "Drop a book here or choose a file"}
+        <span
+          className={cn(
+            "flex size-16 items-center justify-center rounded-full",
+            dragging ? "bg-primary text-white" : "bg-accent-soft text-primary",
+          )}
+        >
+          <UploadIcon aria-hidden="true" className="size-7" />
         </span>
-        <span className="text-muted-foreground text-sm">EPUB or PDF, up to 50 MB</span>
+
+        <span className="flex flex-col items-center gap-2">
+          {/* On a phone nothing is dragged, so the heading is left to screen readers and the
+              button below is the whole invitation. */}
+          <span className="sr-only font-serif text-[2.125rem] leading-[1.15] font-semibold -tracking-[0.02em] sm:not-sr-only">
+            {uploading ? (
+              "Uploading…"
+            ) : dragging ? (
+              "Release to upload"
+            ) : (
+              <>
+                <span className="max-sm:hidden">Drop a book here</span>
+                <span className="sm:hidden">Upload a book</span>
+              </>
+            )}
+          </span>
+          <span className="text-muted-foreground hidden max-w-[32.5rem] text-base sm:block">
+            Get a summary in five minutes and ask the book questions. Every answer shows the passage
+            it came from.
+          </span>
+        </span>
+
+        <span className="flex flex-col items-center gap-3">
+          {/* Looks like a button; the control is the file input below, which the whole area
+              labels. */}
+          <span className="bg-primary inline-flex h-11 items-center gap-2.5 rounded-lg px-5.5 text-[0.9375rem] font-semibold text-white">
+            <PlusIcon aria-hidden="true" className="size-4.5" strokeWidth={2.2} />
+            {uploading ? "Uploading…" : "Choose a file"}
+          </span>
+          <span className="text-muted-foreground hidden text-sm sm:block">
+            or drag it anywhere into this box
+          </span>
+        </span>
+
+        <span className="text-muted-foreground flex flex-wrap items-center justify-center gap-2 text-[0.8125rem]">
+          <span className="bg-surface flex h-7 items-center rounded-full px-3 font-semibold">
+            EPUB
+          </span>
+          <span className="bg-surface flex h-7 items-center rounded-full px-3 font-semibold">
+            PDF
+          </span>
+          <span>up to 50 MB</span>
+        </span>
+
         <input
           type="file"
           accept={UPLOAD_EXTENSIONS.join(",")}
@@ -86,7 +136,7 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
       </label>
       {/* Outside the label, so it is the description of the file input and not part of its name.
           The second sentence is FR-015: every book query is filtered by owner. */}
-      <p id="upload-note" className="text-muted-foreground text-sm">
+      <p id="upload-note" className="text-muted-foreground text-center text-[0.8125rem]">
         Upload only books you have the right to use. Your books are never visible to other users.
       </p>
       {/* Always in the page, so that a screen reader announces the text when it appears. */}

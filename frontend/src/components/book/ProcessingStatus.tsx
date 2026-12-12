@@ -106,18 +106,28 @@ export function ProcessingStatus({ book, job, retrying, onRetry }: Props) {
     return (
       <section
         aria-labelledby="processing"
-        className="bg-surface flex flex-col gap-3 rounded-lg p-4"
+        className="panel flex flex-col gap-3.5 px-4 pt-4 pb-5 sm:px-6 sm:pt-6 sm:pb-7"
       >
-        <h2 id="processing" className="font-medium">
+        <h2 id="processing" className="font-serif text-[1.3125rem] font-semibold">
           Processing the book
         </h2>
-        <ReadingAnimation progress={progress} done={finished} counter={counter} />
-        <div className="flex items-baseline justify-between gap-3 text-sm">
-          {/* Only the stage is announced; the percentage changes too often to be read out. */}
-          <span aria-live="polite">{finished ? "Book processed" : stageLabel(job)}</span>
-          <span className="tabular-nums">{progress}%</span>
+        {/* The picture has its own plate in the surface colour; the picture itself is unchanged. */}
+        <div className="bg-surface rounded-lg pt-3.5 pb-1.5">
+          <ReadingAnimation progress={progress} done={finished} counter={counter} />
         </div>
-        <Progress value={progress} aria-label="Processing progress" className="h-2 bg-white" />
+        <div className="flex items-baseline justify-between gap-3 text-[0.9375rem]">
+          {/* Only the stage is announced; the percentage changes too often to be read out. */}
+          <span aria-live="polite" className="font-semibold">
+            {finished ? "Book processed" : stageLabel(job)}
+          </span>
+          <span className="font-bold tabular-nums">{progress}%</span>
+        </div>
+        <Progress value={progress} aria-label="Processing progress" className="bg-surface h-2" />
+        <p className="text-muted-foreground text-sm">
+          {finished
+            ? "Every chapter has its notes. You can now generate a summary and ask questions."
+            : "The summary, contents and questions open when processing is done."}
+        </p>
       </section>
     );
   }
@@ -133,7 +143,7 @@ export function ProcessingStatus({ book, job, retrying, onRetry }: Props) {
         {!book.is_demo && (
           <Button
             variant="outline"
-            className="mt-2 h-9 w-fit"
+            className="text-foreground mt-2 h-9 w-fit px-3.5 font-semibold"
             disabled={retrying}
             onClick={onRetry}
           >

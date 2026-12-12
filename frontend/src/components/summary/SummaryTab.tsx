@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { CrunchAnimation } from "@/components/summary/CrunchAnimation";
 import { OptionGroup } from "@/components/summary/OptionGroup";
-import { SummaryView } from "@/components/summary/SummaryView";
+import { SummaryBody, SummarySide } from "@/components/summary/SummaryView";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,6 +19,7 @@ import {
   type SummaryLanguage,
   type SummaryLength,
 } from "@/lib/summaries";
+import { cn } from "@/lib/utils";
 
 const LENGTHS = [
   { value: "5min", label: "5 minutes" },
@@ -85,9 +86,17 @@ async function storedView(choice: Choice): Promise<View> {
 
 /** One length and language of a book's summary: looks for a stored one, offers to generate it
  *  if there is none, follows the job while it is generated, and then shows it (UC-002).
- *  The parent gives it a key made of the choice, so a new choice starts from a clean state. */
-function SummaryFor(choice: Choice) {
-  const { bookId, length, language } = choice;
+ *  The parent gives it a key made of the choice, so a new choice starts from a clean state.
+ *
+ *  It draws the part of the card under the bar with the choices. The parent draws what stands
+ *  around the text of a ready summary (the word count in the bar, the key ideas beside the
+ *  card), so it is told through `onSummary` which summary is on screen, or null for none. */
+function SummaryFor({
+  bookId,
+  length,
+  language,
+  onSummary,
+}: Choice & { onSummary: (summary: Summary | null) => void }) {
   const [view, setView] = useState<View>({ kind: "loading" });
   // Raised by "Try again" after a failed read, to read again.
   const [attempt, setAttempt] = useState(0);
@@ -151,6 +160,9 @@ function SummaryFor(choice: Choice) {
     };
   }, [bookId, length, language, jobId]);
 
+  const ready = view.kind === "ready" ? view.summary : null;
+  useEffect(() => onSummary(ready), [ready, onSummary]);
+
   function generate() {
     setView({ kind: "generating", jobId: null, job: null });
     requestedView({ bookId, length, language })
@@ -169,16 +181,20 @@ function SummaryFor(choice: Choice) {
 
   switch (view.kind) {
     case "loading":
-      return <Skeleton className="h-40 w-full" aria-label="Loading the summary" />;
+      return (
+        <div className="p-4 sm:p-6">
+          <Skeleton className="h-40 w-full" aria-label="Loading the summary" />
+        </div>
+      );
 
     case "none":
       return (
-        <div className="bg-surface flex flex-col items-start gap-3 rounded-lg p-4">
-          <p className="text-base">
+        <div className="flex flex-col items-center gap-4 px-4 py-10 text-center sm:py-12">
+          <p className="font-serif text-[1.1875rem]">
             This book has no {length === "5min" ? "5-minute" : "15-minute"} summary in{" "}
             {language === "en" ? "English" : "Montenegrin"} yet.
           </p>
-          <Button className="h-10 px-4" onClick={generate}>
+          <Button className="h-[2.625rem] px-5 text-[0.9375rem] font-semibold" onClick={generate}>
             Generate summary
           </Button>
         </div>
@@ -188,15 +204,18 @@ function SummaryFor(choice: Choice) {
       return (
         <section
           aria-labelledby="summary-generating"
-          className="bg-surface flex flex-col gap-3 rounded-lg p-4"
+          className="mx-auto flex w-full max-w-[43.5rem] flex-col gap-3.5 px-4 py-6 text-center sm:px-8 sm:py-8"
         >
-          <h2 id="summary-generating" className="text-base font-medium">
+          <h2 id="summary-generating" className="font-serif text-[1.3125rem] font-semibold">
             Generating the summary
           </h2>
           {/* Without a percentage (see jobLabel): the book keeps its size and the lines of the
-              summary are written in a loop. */}
-          <CrunchAnimation />
-          <p className="text-sm" aria-live="polite">
+              summary are written in a loop. The picture has its own plate in the surface colour;
+              the picture itself is unchanged. */}
+          <div className="bg-surface rounded-lg py-3">
+            <CrunchAnimation />
+          </div>
+          <p className="text-[0.9375rem] font-semibold" aria-live="polite">
             {jobLabel(view.job)}
           </p>
           {/* A progress bar without a value is "busy, amount unknown" to a screen reader too.
@@ -204,7 +223,7 @@ function SummaryFor(choice: Choice) {
           <div
             role="progressbar"
             aria-label="Generating the summary"
-            className="relative h-2 w-full overflow-hidden rounded-full bg-white"
+            className="bg-surface relative h-2 w-full overflow-hidden rounded-full"
           >
             <div className="bg-primary motion-safe:animate-indeterminate absolute inset-y-0 left-0 w-1/3 rounded-full motion-reduce:w-full motion-reduce:opacity-30" />
           </div>
@@ -217,17 +236,23 @@ function SummaryFor(choice: Choice) {
 
     case "failed":
       return (
-        <Alert variant="destructive">
-          <AlertTitle>{view.title}</AlertTitle>
-          <AlertDescription>{view.message}</AlertDescription>
-          <Button variant="outline" className="mt-2 h-9 w-fit" onClick={() => tryAgain(view.again)}>
-            Try again
-          </Button>
-        </Alert>
+        <div className="p-4 sm:p-6">
+          <Alert variant="destructive">
+            <AlertTitle>{view.title}</AlertTitle>
+            <AlertDescription>{view.message}</AlertDescription>
+            <Button
+              variant="outline"
+              className="text-foreground mt-2 h-9 w-fit px-3.5 font-semibold"
+              onClick={() => tryAgain(view.again)}
+            >
+              Try again
+            </Button>
+          </Alert>
+        </div>
       );
 
     case "ready":
-      return <SummaryView bookId={bookId} summary={view.summary} />;
+      return <SummaryBody summary={view.summary} />;
   }
 }
 
@@ -235,40 +260,66 @@ type Props = {
   bookId: string;
   /** Summaries are built from the chapter notes, so only a processed book can have one. */
   bookReady: boolean;
+  /** The book is being processed: the place of the summary is drawn while it is waited for. */
+  processing?: boolean;
+  /** Opens the Ask tab, from the invitation next to a summary. */
+  onAsk: () => void;
 };
 
 /** The Summary tab of the book page (section 8.1, UC-002): the choice of length and language,
  *  and the summary for that choice. */
-export function SummaryTab({ bookId, bookReady }: Props) {
+export function SummaryTab({ bookId, bookReady, processing = false, onAsk }: Props) {
   const [length, setLength] = useState<SummaryLength>("5min");
   // One choice for the whole book page: the Ask tab shows and changes the same one.
   const [language, setLanguage] = useOutputLanguage();
+  // The ready summary on screen, as SummaryFor reports it; null while there is none.
+  const [summary, setSummary] = useState<Summary | null>(null);
+  // For a moment after a new choice the report is still the one of the choice before.
+  const shown = summary?.length === length && summary.language === language ? summary : null;
 
   if (!bookReady) {
     return (
-      <p className="text-muted-foreground text-base">
-        A summary can be generated once the book has been processed.
-      </p>
+      <div className="flex flex-col gap-3.5">
+        {processing && (
+          <div aria-hidden="true" className="panel flex flex-col gap-3 p-5 sm:p-7">
+            <div className="bg-surface h-4 w-[22%] rounded" />
+            <div className="bg-surface h-3 w-[92%] rounded" />
+            <div className="bg-surface h-3 w-[64%] rounded" />
+          </div>
+        )}
+        <p className="text-muted-foreground text-center text-sm">
+          A summary can be generated once the book has been processed.
+        </p>
+      </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap gap-x-6 gap-y-3">
-        <OptionGroup legend="Length" options={LENGTHS} value={length} onChange={setLength} />
-        <OptionGroup
-          legend="Language"
-          options={OUTPUT_LANGUAGES}
-          value={language}
-          onChange={setLanguage}
+    // Two columns only when there is something for the second: without a ready summary the
+    // card takes the whole width.
+    <div
+      className={cn("grid gap-5", shown && "lg:grid-cols-[minmax(0,1fr)_18.75rem] lg:items-start")}
+    >
+      <div className="panel min-w-0">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b px-4 py-3.5 sm:px-5">
+          <OptionGroup legend="Length" options={LENGTHS} value={length} onChange={setLength} />
+          <OptionGroup
+            legend="Language"
+            variant="chips"
+            options={OUTPUT_LANGUAGES}
+            value={language}
+            onChange={setLanguage}
+          />
+        </div>
+        <SummaryFor
+          key={`${length}/${language}`}
+          bookId={bookId}
+          length={length}
+          language={language}
+          onSummary={setSummary}
         />
       </div>
-      <SummaryFor
-        key={`${length}/${language}`}
-        bookId={bookId}
-        length={length}
-        language={language}
-      />
+      {shown && <SummarySide bookId={bookId} summary={shown} onAsk={onAsk} />}
     </div>
   );
 }

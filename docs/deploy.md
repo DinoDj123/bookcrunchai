@@ -144,7 +144,7 @@ needs. The settings below are few, so they are set by hand once and written down
    **Custom domain:** on the same screen, **Custom Domain** `app.bookcrunch.online`, port **8080**.
    Railway shows a CNAME (`app` → `<name>.up.railway.app`) and a TXT record
    (`_railway-verify.app`); both go into Cloudflare, which holds the DNS of `bookcrunch.online`, as
-   **DNS only** (grey cloud). The Hobby plan allows one custom domain per service, so the root
+   **DNS only** (grey cloud). Our Railway plan allows one custom domain per service, so the root
    domain `bookcrunch.online` is not on Railway: it is the landing page on Netlify (repository
    `darisvelovic11/bookcrunch-landing`; `@` → `apex-loadbalancer.netlify.com`,
    `www` → `bookcrunch.netlify.app`). The session cookie has no `Domain` attribute, so an address

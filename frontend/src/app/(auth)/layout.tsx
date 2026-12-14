@@ -6,7 +6,8 @@ import { BookMark, Logo } from "@/components/Logo";
  * From 1024 px the page is two halves: the name and one sentence about the application on the
  * surface colour, and the form on white, starting at the top. Narrower, the first half is a band
  * above the form; on a phone (below 640 px) it is only the logo on white, so the form is reached
- * at once. The phone layout also has a few shapes behind the form in the background.
+ * at once. The phone layout has a few shapes behind the form in the background, and from 1024 px
+ * the surface half has larger ones.
  */
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -22,7 +23,23 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         <span className="border-primary/20 absolute top-44 right-7.5 size-11 rounded-full border-[1.5px]" />
         <span className="absolute top-43 right-21.5 size-2.5 rounded-full bg-[#f5b83d]" />
       </div>
-      <div className="sm:bg-surface flex flex-col gap-8 px-5 py-4 sm:px-8 sm:py-10 lg:flex-1 lg:justify-between lg:gap-12 lg:px-18 lg:py-14">
+      <div className="sm:bg-surface flex flex-col gap-8 px-5 py-4 sm:px-8 sm:py-10 lg:relative lg:isolate lg:flex-1 lg:justify-between lg:gap-12 lg:overflow-hidden lg:px-18 lg:py-14">
+        {/* Decoration of the desktop layout: it lives in the surface half. On the surface colour
+            the circle is accent-soft; accent-softer would not show. Below 1280 px the half is
+            narrower and the shapes are about three quarters of their size, so that the circle
+            stays clear of the logo and the ring clear of the sentence. */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 -z-10 hidden lg:block"
+        >
+          <span className="bg-accent-soft absolute -top-27 -right-23 size-80 rounded-full xl:-top-35 xl:-right-30 xl:size-105" />
+          <span className="border-primary/25 absolute top-43 right-16 size-12 rounded-full border-[1.5px] xl:top-56.5 xl:right-21 xl:size-16" />
+          <span className="absolute top-37 right-41 size-3 rounded-full bg-[#f5b83d] xl:top-49 xl:right-54 xl:size-3.5" />
+          <BookMark
+            strokeWidth={0.7}
+            className="text-primary/15 absolute -right-11.5 -bottom-13 size-70 -rotate-10 xl:-right-15 xl:-bottom-17.5 xl:size-90"
+          />
+        </div>
         <Logo />
         <p className="hidden max-w-[36rem] font-serif text-3xl leading-tight -tracking-[0.01em] sm:block lg:text-[2.5rem] lg:leading-[1.25]">
           Upload a book, read its summary in five minutes, and ask it questions. Every answer points

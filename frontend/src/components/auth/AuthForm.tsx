@@ -164,6 +164,25 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           {text.otherLabel}
         </Link>
       </p>
+
+      {/* Three small covers and a sentence about the demo library; not shown on a phone. The
+          titles are those of the demo seed (backend/app/worker/demo_seed.py). */}
+      <div className="bg-surface mt-4 hidden items-center gap-5 rounded-lg p-5 sm:flex">
+        <span aria-hidden="true" className="relative h-24 w-32 shrink-0">
+          <span className="bg-foreground border-surface absolute top-1.5 left-0 h-21 w-14 -rotate-8 rounded border-[1.5px]" />
+          <span className="bg-primary border-surface absolute top-1.5 left-9 h-21 w-14 rounded border-[1.5px]" />
+          <span className="bg-accent-soft border-surface absolute top-1.5 left-18 h-21 w-14 rotate-8 rounded border-[1.5px]" />
+        </span>
+        <div className="flex flex-col gap-1">
+          <h2 className="font-serif text-[1.1875rem] leading-6 font-semibold">
+            Three demo books are waiting inside
+          </h2>
+          <p className="text-muted-foreground text-sm">
+            Pride and Prejudice, The Prince and Meditations are already processed, so you can try
+            the summary and questions right away.
+          </p>
+        </div>
+      </div>
     </div>
   );
 }

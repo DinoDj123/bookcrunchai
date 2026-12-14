@@ -4,6 +4,7 @@ import { Lock, PlusIcon, UploadIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { BookMark } from "@/components/Logo";
 import { errorMessage } from "@/lib/api";
 import { UPLOAD_EXTENSIONS, uploadBook, uploadProblem } from "@/lib/books";
 import { cn } from "@/lib/utils";
@@ -16,7 +17,8 @@ import { cn } from "@/lib/utils";
  * screen reader without extra code.
  *
  * On a phone (below 640 px) the area is a card aligned to the left, with a few shapes in its top
- * right corner and a button the width of the card; from 640 px it is centred, for dropping a file.
+ * right corner and a button the width of the card; from 640 px it is centred, for dropping a file,
+ * with larger shapes and the outline of a book in the bottom left corner.
  */
 export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) => void }) {
   const [dragging, setDragging] = useState(false);
@@ -76,21 +78,22 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
           uploading && "cursor-progress opacity-70",
         )}
       >
-        {/* Decoration of the phone layout only. */}
-        <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 sm:hidden">
-          <span className="bg-accent-softer absolute -top-17.5 -right-17.5 size-42.5 rounded-full" />
-          <span className="border-primary/20 absolute top-19.5 right-5.5 size-7.5 rounded-full border-[1.5px]" />
-          <span className="absolute top-16 right-16 size-2 rounded-full bg-[#f5b83d]" />
+        {/* While a file is dragged over the area its background is accent-softer and the circle
+            blends into it; the ring, the dot and the outline stay. From 640 to 1023 px the
+            sentence is almost as wide as the area, so the shapes stay small, in the corner above
+            it; from 1024 px they are larger, beside the text. */}
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
+          <span className="bg-accent-softer absolute -top-17.5 -right-17.5 size-42.5 rounded-full sm:-top-25 sm:-right-20 sm:size-60 lg:-top-30 lg:-right-25 lg:size-75" />
+          <span className="border-primary/20 absolute top-19.5 right-5.5 size-7.5 rounded-full border-[1.5px] sm:top-31 sm:right-8 sm:size-9 lg:top-42 lg:right-24 lg:size-11" />
+          <span className="absolute top-16 right-16 size-2 rounded-full bg-[#f5b83d] sm:top-27 sm:right-27 sm:size-2.5 lg:top-37.5 lg:right-47.5 lg:size-3" />
+          {/* Only from 640 px: the outline of a book in the bottom left corner. */}
+          <BookMark
+            strokeWidth={0.8}
+            className="text-accent-soft absolute -bottom-20 -left-12.5 hidden size-65 rotate-10 sm:block"
+          />
         </span>
 
-        <span
-          className={cn(
-            "flex size-13 items-center justify-center rounded-[0.875rem] sm:size-16 sm:rounded-full",
-            dragging
-              ? "bg-primary text-white"
-              : "bg-primary sm:bg-accent-soft sm:text-primary text-white",
-          )}
-        >
+        <span className="bg-primary flex size-13 items-center justify-center rounded-[0.875rem] text-white sm:size-16 sm:rounded-[1rem]">
           <UploadIcon aria-hidden="true" className="size-6 sm:size-7" />
         </span>
 
@@ -137,7 +140,9 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
           <span>up to 50 MB</span>
         </span>
 
+        {/* The id lets the button of the empty "My books" open this input too. */}
         <input
+          id="book-file"
           type="file"
           accept={UPLOAD_EXTENSIONS.join(",")}
           disabled={uploading}
@@ -150,9 +155,9 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
           The second sentence is FR-015: every book query is filtered by owner. */}
       <p
         id="upload-note"
-        className="text-muted-foreground flex items-start gap-2.5 px-1 text-sm sm:justify-center sm:text-center sm:text-[0.8125rem]"
+        className="text-muted-foreground flex items-start gap-2.5 px-1 text-sm sm:items-center sm:justify-center sm:gap-2 sm:text-center sm:text-[0.8125rem]"
       >
-        <Lock aria-hidden="true" className="mt-0.5 size-4.5 shrink-0 sm:hidden" />
+        <Lock aria-hidden="true" className="mt-0.5 size-4.5 shrink-0 sm:mt-0 sm:size-4" />
         <span>
           Upload only books you have the right to use. Your books are never visible to other users.
         </span>

@@ -561,30 +561,12 @@ measurements are in the [Q&A evaluation](docs/reports/week3-qa.md), the
 
 **Parser**
 
-- Scanned PDFs (pictures of pages without text) are not supported; there is no OCR. The job fails
-  with `NO_TEXT_LAYER`.
+- Scanned PDFs are not supported (no OCR): the job fails with `NO_TEXT_LAYER`.
 - PDFs with several columns per page may be read in the wrong order.
-- Poetry line breaks are lost: a poem may come out as one paragraph (or one paragraph per indented
-  line in PDFs).
-- A hyphen at the end of a line, followed by a lower-case letter, is treated as a word break and
-  removed ("well-" + "known" becomes "wellknown").
-- Footnotes are dropped, so they are not part of the summary or the answers.
-- In PDFs, paragraphs without an indent or blank space between them can be merged into one.
-- Tables are turned into plain text.
-- PDFs without a chapter outline are split by heading patterns and font size, so chapters may be
-  wrong or fall back to "Part N".
-- When the table of contents has parts with named chapters under them ("Part I" with "The Storm",
-  "The Calm"), each part can become one long entry.
-- An unnumbered section after the last numbered chapter, such as "Conclusion", is marked as back
-  matter.
-- The printed table of contents is detected heuristically: an unusual one may remain in the text,
-  and a list of short lines that end with numbers (a chronology) may be dropped with it.
-- A "Prologue" or "Epilogue" that is not in the book's table of contents does not start its own
-  section.
-- A damaged PDF that PyMuPDF can repair is parsed without an error, possibly with pages missing.
-- The language is taken from the file's metadata; PDFs often have none, and then it is unknown.
-- A file without a title in its metadata gets its title from the file name, not from the text of
-  the book.
+- Poetry loses its line breaks: a poem can become one paragraph.
+- A hyphen at the end of a line before a lower-case letter is taken as a word break, so
+  "well-" + "known" becomes "wellknown".
+- Footnotes are dropped and tables become plain text.
 
 **Chunking**
 

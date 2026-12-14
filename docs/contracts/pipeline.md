@@ -405,15 +405,29 @@ At most ten problems are listed, then "… and N more".
    marks, apostrophes, dashes and ellipses, and the stored quote is the chunk's own text (whitespace
    collapsed), so it passes rules 4–5 of `validate_answer`. Since 1.2, a quote that is in no
    passage even so is shortened to its verbatim part: the longest unbroken run of whole words of
-   the quote that is in one of the passages (the cited one on a tie), compared as above and
-   without the punctuation between words. Words are separated by whitespace, ellipses and dashes,
-   so a run never ends inside a word such as "can't" or "well-known". The part is accepted only if
-   it has at least 6 words, at most 2 words of the quote are left out, and none of the words left
-   out is in the passage within 3 words of the part (otherwise the model left out or changed a word
-   inside the quote, as in "It is [not] true that …"); it adds a warning ("quote shortened to its
-   verbatim part") and the chunk's own text is stored. A statement without a verified quote is
-   removed, with a warning (TC-016). If nothing verified remains, the answer is
-   `answerable=False`.
+   the quote that is in one of the passages (the longest over all passages, the cited one on a
+   tie), compared as above and without the punctuation between words. Words are separated by
+   whitespace, ellipses and dashes, so a run never ends inside a word such as "can't" or
+   "well-known". The part is accepted only if
+   - it has at least 6 words and at most 2 words of the quote are left out;
+   - no word left out on a side of the part is among the passage's words next to the part on that
+     side, counting as many words as were left out on that side plus 3 (otherwise the model left
+     out or changed a word inside the quote, as in "It is [not] true that …");
+   - on a side where words of the quote are left out, the passage has no negation among its words
+     next to the part, counting as many words as were left out on that side plus 1. Negations,
+     compared without case: "not", "no", "never", "nor", "cannot", any word ending in "n't" (also
+     with a typographic apostrophe), and for Montenegrin "ne", "ni", "nije", "nisu", "nikad",
+     "nikada" (otherwise the model replaced the negation with a word of its own, as in "It's true"
+     for "It is not true" or "can be trusted" for "can't be trusted").
+
+   If the longest run fails these rules, the quote is rejected; a shorter run of another passage is
+   not tried. An accepted part adds a warning ("quote shortened to its verbatim part", or "quote
+   matched apart from punctuation" when no word of the quote is left out) and the chunk's own text
+   is stored. One limit remains: a word at an end of the quote replaced by a word that is not a
+   negation ("in 1513" for "in 1531", "right" for "wrong") is cut off, and the statement is kept as
+   the model wrote it, the same limit as a verbatim quote that does not support its statement. A
+   statement without a verified quote is removed, with a warning (TC-016). If nothing verified
+   remains, the answer is `answerable=False`.
 5. **Nothing relevant.** No passages, or the model says the passages do not answer the question:
    `answerable=False`, no citations, a short message in `language` ("The book does not appear to
    answer this question."), nothing invented. With no passages, the model is not called.
@@ -531,4 +545,4 @@ again (`embedding` set to `NULL`).
 | 1.0 | 28.11.2026 | First version, from Daris Velović's draft 0.1 (25.11.2026) with the decisions of section 9; adds `NOTES_KINDS` / `needs_notes`, `budget_tokens` and the rule for invalid notes |
 | 1.1 | 02.12.2026 | Embeddings and questions (FR-010, FR-011), sections 11–14: `Passage`, `CitationDraft`, `AnswerDraft` (`Embedder` and `EmbeddingResult` in `app/llm/base.py`), `EMBED_BATCH_SIZE`, `embed_texts()` for one batch, `retrieve_passages()` with the iterative scan, `answer_question()` with `context_tokens`, `validate_embeddings()`, `validate_answer()`, their fakes and getters (`BOOKCRUNCH_EMBEDDINGS`, `BOOKCRUNCH_QA`). Nothing of 1.0 changes |
 | 1.1 | 07.12.2026 | Clarifications, no change of behaviour (Dino Đerekerac): section 12 rule 3 states the 250-token reserve for the second try that `qa.py` keeps, so the first prompt is at most `context_tokens − 1450`; section 11 no longer mentions the temporary copy of `EmbeddingResult` in `fake.py` (imported from `app/llm/base.py` since PR #55) |
-| 1.2 | 08.12.2026 | Change of behaviour of `answer_question()` (Dino Đerekerac, PR #57), section 12 rule 4: a quote that is not in the passages even after the normalisation, which removed its statement under 1.1, is shortened to its verbatim part if that has at least 6 words, at most 2 words of the quote are left out and none of them is in the passage next to the part; with a warning, and the chunk's own text is stored. Rule 4 now also states the normalisation and that a quote may be found in another passage. The interface, `validate_answer()` and `test_contract.py` do not change |
+| 1.2 | 08.12.2026, completed 14.12.2026 | Change of behaviour of `answer_question()` (Dino Đerekerac, PR #57), section 12 rule 4: a quote that is not in the passages even after the normalisation, which removed its statement under 1.1, is shortened to its longest verbatim part over all passages if that has at least 6 words, at most 2 words of the quote are left out, none of them is in the passage next to the part and the passage has no negation next to the part on a side where words are left out; otherwise the quote is rejected. With a warning, and the chunk's own text is stored. Rule 4 now also states the normalisation, that a quote may be found in another passage, and the limit that remains (a word at an end replaced by one that is not a negation is cut off). The interface, `validate_answer()` and `test_contract.py` do not change |

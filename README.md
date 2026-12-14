@@ -594,9 +594,13 @@ measurements are in the [Q&A evaluation](docs/reports/week3-qa.md), the
 
 - Retrieval misses chapters that are mostly dialogue: for *Pride and Prejudice*, 3 of 7 answerable
   test questions did not find their chapter among the 8 passages, and the answer was a refusal.
-- A quote must be verbatim. A nearly verbatim one (a word changed, words left out) is rejected
-  together with its statement, so a right answer can become "the book does not appear to answer
-  this question" (3 of 21 test questions).
+- A quote must be verbatim or nearly so. If the model added or changed a word at an end of the
+  quote, the quote is shortened to its verbatim part (at most 2 words left out). A word changed or
+  left out inside the quote, or a negation of the book ("not", "never", "can't"; "ne", "nije")
+  replaced at its end, still rejects the quote together with its statement, so a right answer can
+  become "the book does not appear to answer this question" (3 of 21 test questions before the
+  shortening, none of the 4 asked again after it). A word at an end replaced by one that is not a
+  negation ("right" for "wrong") is cut off and the statement is kept.
 - The check proves that a quote is in its passage, not that it supports the statement: 6 of the 31
   kept statements were not, or only partly, supported by their quote.
 - No distance threshold: every question reaches the model, including questions the book cannot

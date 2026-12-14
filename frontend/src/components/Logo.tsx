@@ -33,7 +33,7 @@ export function Logo({ className }: { className?: string }) {
     <span className={cn("text-foreground inline-flex items-center gap-2.5", className)}>
       <BookMark className="text-primary size-6 shrink-0" />
       <span className="font-serif text-xl font-semibold">
-        bookcrunch<span className="text-muted-foreground font-normal">.ai</span>
+        bookcrunch<span className="text-primary">.ai</span>
       </span>
     </span>
   );

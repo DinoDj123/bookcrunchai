@@ -1,0 +1,91 @@
+{
+  "date": "2026-12-08T17:45:20",
+  "application": "https://proxy-production-43ff3358.up.railway.app",
+  "note": "GET /books/{id}/usage: all calls for the book (processing, every summary and the questions asked about it); reduce is the step of the summaries",
+  "books": {
+    "Pride and Prejudice": {
+      "book_id": "cfca491d-aed6-4fb5-bbd1-eb5406c19c37",
+      "steps": [
+        {
+          "input_tokens": 174766,
+          "output_tokens": 0,
+          "cost_usd": "0.001744",
+          "step": "embed"
+        },
+        {
+          "input_tokens": 180903,
+          "output_tokens": 26817,
+          "cost_usd": "0.020677",
+          "step": "map"
+        },
+        {
+          "input_tokens": 205068,
+          "output_tokens": 27890,
+          "cost_usd": "0.052167",
+          "step": "reduce"
+        }
+      ],
+      "total": {
+        "input_tokens": 560737,
+        "output_tokens": 54707,
+        "cost_usd": "0.074588"
+      }
+    },
+    "The Prince": {
+      "book_id": "8fa99608-6b7f-4e62-9561-f81bc73cb4c7",
+      "steps": [
+        {
+          "input_tokens": 64984,
+          "output_tokens": 0,
+          "cost_usd": "0.000648",
+          "step": "embed"
+        },
+        {
+          "input_tokens": 50323,
+          "output_tokens": 10692,
+          "cost_usd": "0.006575",
+          "step": "map"
+        },
+        {
+          "input_tokens": 103242,
+          "output_tokens": 23505,
+          "cost_usd": "0.030053",
+          "step": "reduce"
+        }
+      ],
+      "total": {
+        "input_tokens": 218549,
+        "output_tokens": 34197,
+        "cost_usd": "0.037276"
+      }
+    },
+    "Meditations": {
+      "book_id": "c11a3042-7f09-4e6e-b238-ec1e4609744e",
+      "steps": [
+        {
+          "input_tokens": 101627,
+          "output_tokens": 0,
+          "cost_usd": "0.001016",
+          "step": "embed"
+        },
+        {
+          "input_tokens": 95529,
+          "output_tokens": 13545,
+          "cost_usd": "0.010763",
+          "step": "map"
+        },
+        {
+          "input_tokens": 60847,
+          "output_tokens": 22720,
+          "cost_usd": "0.021257",
+          "step": "reduce"
+        }
+      ],
+      "total": {
+        "input_tokens": 258003,
+        "output_tokens": 36265,
+        "cost_usd": "0.033036"
+      }
+    }
+  }
+}

@@ -29,6 +29,7 @@ dev = [
     "pytest>=8.3",
     "httpx>=0.28",
     "ruff>=0.8",
+    "openpyxl>=3.1",  # claims.xlsx of the faithfulness evaluation (FR-016)
 ]
 
 [build-system]

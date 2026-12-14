@@ -28,6 +28,7 @@ def test_synthetic_epub_end_to_end(tmp_path: Path) -> None:
     book = parse_book(path)
     validate_parsed_book(book)
     assert (book.title, book.author, book.language) == ("A Small Book", "Ann Writer", "en")
+    assert book.title_from_metadata is True
     assert book.file_format is FileFormat.EPUB
     assert book.chapters_detected is False
     assert [c.title for c in book.chapters] == ["Part 1"]
@@ -46,6 +47,47 @@ def test_title_falls_back_to_file_name(tmp_path: Path) -> None:
     book = parse_book(path)
     validate_parsed_book(book)
     assert (book.title, book.author, book.language) == ("my great book", None, None)
+    assert book.title_from_metadata is False
+
+
+STORED_NAME = "3f2a1b2c-1d2e-4f50-9a8b-0c1d2e3f4a5b"  # uploads are stored as <uuid>.<ext>
+
+
+def test_epub_without_a_metadata_title_says_so(tmp_path: Path) -> None:
+    """Contract 1.1: the worker then keeps the title from the upload instead of the UUID."""
+    path = make_epub(
+        tmp_path, title=None, docs=[("a.xhtml", "<p>x</p>")], name=f"{STORED_NAME}.epub"
+    )
+    book = parse_book(path)
+    validate_parsed_book(book)
+    assert book.title == "3f2a1b2c 1d2e 4f50 9a8b 0c1d2e3f4a5b"
+    assert book.title_from_metadata is False
+
+
+def test_pdf_without_a_metadata_title_says_so(tmp_path: Path) -> None:
+    lines = [
+        (f"line {i} of ordinary words on the page", 50.0, 100.0 + 12 * i, 10.0) for i in range(5)
+    ]
+    path = make_pdf(tmp_path, [lines], name=f"{STORED_NAME}.pdf")
+    book = parse_book(path)
+    validate_parsed_book(book)
+    assert book.title == "3f2a1b2c 1d2e 4f50 9a8b 0c1d2e3f4a5b"
+    assert book.title_from_metadata is False
+
+
+def test_untitled_is_not_a_metadata_title(tmp_path: Path) -> None:
+    path = make_epub(tmp_path, title=None, docs=[("a.xhtml", "<p>x</p>")], name="_.epub")
+    book = parse_book(path)
+    validate_parsed_book(book)
+    assert book.title == "Untitled"
+    assert book.title_from_metadata is False
+
+
+@pytest.mark.parametrize("name", ["pride-and-prejudice.epub", "meditations.epub", "the-prince.pdf"])
+def test_real_books_have_a_metadata_title(name: str) -> None:
+    book = parse_book(BOOKS / name)
+    validate_parsed_book(book)
+    assert book.title_from_metadata is True
 
 
 def test_long_title_and_author_are_cut_at_a_word(tmp_path: Path) -> None:
@@ -110,6 +152,7 @@ def test_synthetic_pdf_end_to_end(tmp_path: Path) -> None:
     book = parse_book(path)
     validate_parsed_book(book)
     assert (book.title, book.author, book.language) == ("my pdf book", "Ann Writer", "en")
+    assert book.title_from_metadata is False  # the placeholder title was ignored
     assert book.file_format is FileFormat.PDF
     assert [p.page for c in book.chapters for p in c.paragraphs] == [1]
 

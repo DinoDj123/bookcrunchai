@@ -210,7 +210,9 @@ test("the demo flow on the deployed application, with real models", async ({ pag
     bookId = new URL(page.url()).pathname.split("/").pop()!;
     note(`book page: ${page.url()}`);
 
-    const ready = page.getByText("Ready", { exact: true });
+    // Only what is on the screen: Next.js keeps the library page in the document, hidden (React
+    // Activity), and every ready demo book there has its own "Ready".
+    const ready = page.getByText("Ready", { exact: true }).filter({ visible: true });
     const failed = page.getByText("Processing failed");
     await timed("processing (parse, chunk, embed, chapter notes)", async () => {
       await expect(ready.or(failed).first()).toBeVisible({ timeout: PROCESS_TIMEOUT });

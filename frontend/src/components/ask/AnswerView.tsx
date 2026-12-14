@@ -12,21 +12,45 @@ type Props = {
   bookId: string;
   answer: Answer;
   language: AnswerLanguage;
-  /** The answer the address points to (#question-<id>), shown a little apart from the rest. */
-  current?: boolean;
+  /** The first letter of the user's email, drawn in a circle in front of the question. */
+  initial: string;
+  /** The answer whose sources are shown: it has the accent border and the Sources card. */
+  selected?: boolean;
+  /** Called when the user asks to see this answer's sources. */
+  onSelect?: () => void;
   /** Called when one of the answer's citations is opened. */
   onOpenCitation?: () => void;
 };
 
+/** "2 passages · The Second Book": how many passages the answer cites, and from which chapters. */
+function sourcesSummary(answer: Answer): string {
+  const count = answer.citations.length;
+  const chapters = [...new Set(answer.citations.map((citation) => citation.chapter_title))];
+  return `${count} ${count === 1 ? "passage" : "passages"} · ${chapters.join(", ")}`;
+}
+
 /**
- * One question with its answer (FR-011): the markers [n] in the text become numbers in the
- * accent colour, and under the answer every citation shows its number, chapter, page (PDF) and
- * quote. A number and a citation both open the chapter reader at the cited passage.
+ * One question with its answer (FR-011), as a white card: the markers [n] in the text become
+ * numbers in the accent colour, and a number opens the chapter reader at the cited passage.
+ *
+ * The citations themselves (number, chapter, page for a PDF, quote) are the Sources card. It is
+ * shown for one answer at a time, the selected one, and it is part of that answer's article: from
+ * 1024 px it stands in the second column of the Ask tab, next to the answer; narrower, under it.
+ * The article spans both columns for that, and takes its columns from the tab (subgrid). When
+ * the sources are the taller of the two, the answer's card grows to their height.
  *
  * An answer without citations (answerable false) is set apart: it says that the book does not
  * seem to answer the question, which is not an answer from the book.
  */
-export function AnswerView({ bookId, answer, language, current = false, onOpenCitation }: Props) {
+export function AnswerView({
+  bookId,
+  answer,
+  language,
+  initial,
+  selected = false,
+  onSelect,
+  onOpenCitation,
+}: Props) {
   const lang = language === "cnr" ? "cnr-Latn" : "en";
   const citations = new Map(answer.citations.map((citation) => [citation.position, citation]));
   // Before the reader opens, the address of this page gets the answer's anchor, so Back (in the
@@ -40,67 +64,115 @@ export function AnswerView({ bookId, answer, language, current = false, onOpenCi
     <article
       id={questionAnchor(answer.id)}
       aria-label={`Question: ${answer.question}`}
-      className={cn(
-        "flex scroll-mt-4 flex-col gap-3 rounded-lg p-4",
-        current ? "ring-primary/40 bg-surface ring-2" : "bg-surface",
-      )}
+      className="flex scroll-mt-4 flex-col gap-4 lg:col-span-2 lg:grid lg:grid-cols-subgrid"
     >
-      <p className="text-base font-medium break-words whitespace-pre-line">{answer.question}</p>
-
-      {answer.answerable ? (
-        <>
-          <p lang={lang} className="reading-text break-words whitespace-pre-line">
-            {answerParts(answer.answer, answer.citations).map((part, index) => {
-              if (part.kind === "text") return <span key={index}>{part.text}</span>;
-              const citation = citations.get(part.position)!;
-              return (
-                <Link
-                  key={index}
-                  href={citationHref(bookId, answer.id, citation)}
-                  onClick={remember}
-                  aria-label={`Citation ${part.position}: ${citation.chapter_title}`}
-                  className="focus-visible:ring-ring/50 mx-0.5 rounded outline-none focus-visible:ring-3"
-                >
-                  <CitationNumber position={part.position} className="hover:bg-primary/20" />
-                </Link>
-              );
-            })}
+      <div
+        className={cn(
+          "panel min-w-0 p-4 sm:px-6 sm:py-5.5",
+          selected && "border-primary ring-primary ring-1",
+        )}
+      >
+        <div className="mb-3.5 flex items-start gap-3">
+          <span
+            aria-hidden="true"
+            className="bg-accent-soft text-primary flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-bold"
+          >
+            {initial}
+          </span>
+          <p className="mt-px font-serif text-[1.1875rem] leading-snug font-semibold break-words whitespace-pre-line">
+            {answer.question}
           </p>
+        </div>
 
-          <ol aria-label="Citations" className="flex flex-col gap-2 border-t pt-3">
+        {answer.answerable ? (
+          <div className="flex flex-col gap-3 sm:ml-10">
+            <p lang={lang} className="reading-text break-words whitespace-pre-line">
+              {answerParts(answer.answer, answer.citations).map((part, index) => {
+                if (part.kind === "text") return <span key={index}>{part.text}</span>;
+                const citation = citations.get(part.position)!;
+                return (
+                  <Link
+                    key={index}
+                    href={citationHref(bookId, answer.id, citation)}
+                    onClick={remember}
+                    aria-label={`Citation ${part.position}: ${citation.chapter_title}`}
+                    className="focus-visible:ring-ring/50 mx-0.5 rounded outline-none focus-visible:ring-3"
+                  >
+                    <CitationNumber position={part.position} className="hover:bg-primary/80" />
+                  </Link>
+                );
+              })}
+            </p>
+            <p className="text-muted-foreground text-[0.8125rem]">
+              {sourcesSummary(answer)} ·{" "}
+              {selected ? (
+                <>
+                  <span className="lg:hidden">shown below</span>
+                  <span className="max-lg:hidden">shown on the right</span>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onSelect}
+                  className="text-primary focus-visible:ring-ring/50 rounded font-semibold underline underline-offset-4 outline-none focus-visible:ring-3"
+                >
+                  show
+                </button>
+              )}
+            </p>
+          </div>
+        ) : (
+          <div className="bg-surface flex gap-3 rounded-lg px-4 py-3.5 sm:ml-10">
+            <SearchX aria-hidden className="text-muted-foreground mt-0.5 size-5 shrink-0" />
+            <div className="flex flex-col gap-0.5 text-sm">
+              <p className="font-semibold">Not answered by the book</p>
+              <p lang={lang} className="text-muted-foreground break-words whitespace-pre-line">
+                {answer.answer}
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {answer.answerable && selected && (
+        <div className="panel flex min-w-0 flex-col gap-3.5 p-5 lg:col-start-2 lg:self-start">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="font-serif text-lg font-semibold">Sources</h2>
+            <span className="text-muted-foreground text-[0.8125rem]">for the selected answer</span>
+          </div>
+          <ol aria-label="Citations" className="flex flex-col gap-3.5">
             {answer.citations.map((citation) => (
               <li key={citation.position}>
+                {/* The whole citation is one link to the passage in the reader. */}
                 <Link
                   href={citationHref(bookId, answer.id, citation)}
                   onClick={remember}
-                  className="group hover:bg-background focus-visible:ring-ring/50 -mx-2 flex gap-3 rounded-md px-2 py-1.5 outline-none focus-visible:ring-3"
+                  className="group hover:border-input focus-visible:ring-ring/50 flex flex-col gap-2 rounded-lg border p-3.5 outline-none focus-visible:ring-3"
                 >
-                  <CitationNumber position={citation.position} className="mt-0.5 shrink-0" />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-primary text-sm break-words group-hover:underline group-hover:underline-offset-4">
+                  <span className="flex items-center gap-2">
+                    <CitationNumber position={citation.position} className="shrink-0" />
+                    <span className="text-primary min-w-0 text-sm font-semibold break-words">
                       {citation.chapter_title}
                       {citation.page_start !== null && (
-                        <span className="text-muted-foreground"> · p. {citation.page_start}</span>
+                        <span className="text-muted-foreground font-normal">
+                          {" "}
+                          · p. {citation.page_start}
+                        </span>
                       )}
                     </span>
-                    {/* The quote is from the book, in the book's language, which may not be the
-                        answer's; it is left unmarked. */}
-                    <q className="text-muted-foreground text-sm break-words">{citation.quote}</q>
+                  </span>
+                  {/* The quote is from the book, in the book's language, which may not be the
+                      answer's; it is left unmarked. */}
+                  <q className="font-serif text-[0.96875rem] leading-[1.55] break-words italic">
+                    {citation.quote}
+                  </q>
+                  <span className="text-primary text-[0.8125rem] font-semibold group-hover:underline group-hover:underline-offset-4">
+                    Open in reader →
                   </span>
                 </Link>
               </li>
             ))}
           </ol>
-        </>
-      ) : (
-        <div className="border-muted-foreground/40 flex gap-3 rounded-md border border-dashed bg-white p-3">
-          <SearchX aria-hidden className="text-muted-foreground mt-0.5 size-5 shrink-0" />
-          <div className="flex flex-col gap-1">
-            <p className="text-muted-foreground text-sm font-medium">Not answered by the book</p>
-            <p lang={lang} className="break-words whitespace-pre-line">
-              {answer.answer}
-            </p>
-          </div>
         </div>
       )}
     </article>

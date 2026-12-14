@@ -47,13 +47,15 @@ def parse_book(file_path: Path) -> ParsedBook:
         raise ParseError(ParseErrorCode.EMPTY_BOOK, "no text left after clean-up")
 
     book_chapters, detected = chapters.build_chapters(doc)
+    title, title_from_metadata = _book_title(doc, path)
     return ParsedBook(
-        title=_book_title(doc, path),
+        title=title,
         author=_author(doc),
         language=language_code(doc.language),
         file_format=doc.file_format,
         chapters_detected=detected,
         chapters=book_chapters,
+        title_from_metadata=title_from_metadata,
     )
 
 
@@ -69,12 +71,17 @@ def _detect_format(path: Path) -> FileFormat:
     raise ParseError(ParseErrorCode.UNSUPPORTED_FORMAT, f"unknown file signature {head[:4]!r}")
 
 
-def _book_title(doc: RawDocument, path: Path) -> str:
-    """Metadata title, else the cleaned file name (contract 1.0 wording, Decision D3)."""
+def _book_title(doc: RawDocument, path: Path) -> tuple[str, bool]:
+    """The title and whether it comes from the metadata (contract 1.1).
+
+    Without a metadata title: the cleaned file name, else "Untitled", and False. A stored upload
+    is named <uuid>.<ext>, so the worker then keeps the title it set at upload.
+    """
     title = clean_title(doc.title)
-    if title is None:
-        title = clean_title(_FILE_NAME_SEPARATORS.sub(" ", path.stem))
-    return cut_at_word(title or _UNTITLED, MAX_TITLE_LENGTH)
+    if title is not None:
+        return cut_at_word(title, MAX_TITLE_LENGTH), True
+    title = clean_title(_FILE_NAME_SEPARATORS.sub(" ", path.stem))
+    return cut_at_word(title or _UNTITLED, MAX_TITLE_LENGTH), False
 
 
 def _author(doc: RawDocument) -> str | None:

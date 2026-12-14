@@ -1,5 +1,6 @@
 "use client";
 
+import { Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -10,10 +11,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError, errorMessage } from "@/lib/api";
 import { logIn, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, register } from "@/lib/auth";
+import { cn } from "@/lib/utils";
 
 const TEXT = {
   login: {
     title: "Log in",
+    lead: "Welcome back to your library.",
     submit: "Log in",
     pending: "Logging in…",
     otherQuestion: "No account yet?",
@@ -22,6 +25,7 @@ const TEXT = {
   },
   register: {
     title: "Create an account",
+    lead: "Your own library of summaries starts here.",
     submit: "Create account",
     pending: "Creating account…",
     otherQuestion: "Already have an account?",
@@ -45,6 +49,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [passwordShown, setPasswordShown] = useState(false);
   const text = TEXT[mode];
   const isRegister = mode === "register";
 
@@ -61,38 +66,70 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     }
   }
 
+  // Fields and the button are 52 px high on a phone and 54 px from 640 px, with 16 px text: large
+  // enough to tap, and no zoom on focus in mobile Safari.
+  const field = "h-13 px-4 text-base sm:h-[3.375rem] md:text-base";
+
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-semibold">{text.title}</h1>
+      <div className="flex flex-col gap-2">
+        <h1 className="font-serif text-[2.375rem] leading-tight font-semibold -tracking-[0.015em] sm:text-5xl">
+          {text.title}
+        </h1>
+        <p className="text-muted-foreground text-[1.0625rem]">{text.lead}</p>
+      </div>
 
-      <form onSubmit={submit} className="flex flex-col gap-4">
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="email">Email</Label>
+      <form onSubmit={submit} className="flex flex-col gap-6">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="email" className="text-[0.9375rem] leading-normal font-semibold">
+            Email
+          </Label>
           <Input
             id="email"
             type="email"
             autoComplete="email"
+            placeholder="you@example.com"
             required
             value={email}
             onChange={(event) => setEmail(event.target.value)}
-            className="h-10"
+            className={field}
           />
         </div>
 
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="password">Password</Label>
-          <Input
-            id="password"
-            type="password"
-            autoComplete={isRegister ? "new-password" : "current-password"}
-            required
-            minLength={isRegister ? PASSWORD_MIN_LENGTH : undefined}
-            maxLength={PASSWORD_MAX_LENGTH}
-            aria-describedby={isRegister ? "password-hint" : undefined}
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            className="h-10"
-          />
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="password" className="text-[0.9375rem] leading-normal font-semibold">
+            Password
+          </Label>
+          <div className="relative">
+            <Input
+              id="password"
+              type={passwordShown ? "text" : "password"}
+              autoComplete={isRegister ? "new-password" : "current-password"}
+              required
+              minLength={isRegister ? PASSWORD_MIN_LENGTH : undefined}
+              maxLength={PASSWORD_MAX_LENGTH}
+              aria-describedby={isRegister ? "password-hint" : undefined}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              className={cn(field, "pr-13")}
+            />
+            {/* The name is text for screen readers, not an aria-label: "Password" must stay the
+                label of the field alone (the end-to-end tests find the field by it). */}
+            <button
+              type="button"
+              aria-pressed={passwordShown}
+              aria-controls="password"
+              onClick={() => setPasswordShown((shown) => !shown)}
+              className="text-muted-foreground hover:bg-surface focus-visible:ring-ring/50 absolute top-1/2 right-1.5 flex size-10 -translate-y-1/2 items-center justify-center rounded-md outline-none focus-visible:ring-3"
+            >
+              {passwordShown ? (
+                <EyeOff aria-hidden="true" className="size-5" />
+              ) : (
+                <Eye aria-hidden="true" className="size-5" />
+              )}
+              <span className="sr-only">{passwordShown ? "Hide password" : "Show password"}</span>
+            </button>
+          </div>
           {isRegister && (
             <p id="password-hint" className="text-muted-foreground text-sm">
               At least {PASSWORD_MIN_LENGTH} characters.
@@ -106,12 +143,12 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           </Alert>
         )}
 
-        <Button type="submit" disabled={pending} className="h-10">
+        <Button type="submit" disabled={pending} className={cn(field, "mt-1 font-semibold")}>
           {pending ? text.pending : text.submit}
         </Button>
       </form>
 
-      <p className="text-sm">
+      <p className="text-muted-foreground border-t pt-6 text-base">
         {text.otherQuestion}{" "}
         <Link href={text.otherHref} className="text-primary underline underline-offset-4">
           {text.otherLabel}

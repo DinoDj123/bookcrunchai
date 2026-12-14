@@ -59,6 +59,12 @@ export type Chapter = {
   has_notes: boolean;
 };
 
+/** Whether chapter notes are written for a chapter of this kind: for everything but back matter
+ *  (NOTES_KINDS in the pipeline contract, section 2). */
+export function needsNotes(kind: string): boolean {
+  return kind === "chapter" || kind === "front_matter";
+}
+
 /** A passage of a chapter: whole paragraphs joined with a blank line ("\n\n"). Citations point
  *  to it by its id (chunk_id). */
 export type Chunk = {

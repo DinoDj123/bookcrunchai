@@ -24,6 +24,9 @@ storage/
 uploads/
 *.log
 
+# reports written by backend/scripts/ when run by hand
+backend/scripts/output/
+
 # editors and OS
 .vscode/
 .idea/

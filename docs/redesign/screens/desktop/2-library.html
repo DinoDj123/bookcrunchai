@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bookcrunch.ai redesign · Library (desktop)</title>
+<!-- Reference only. Animations copied unchanged from feat/book-loading-animation (ReadingAnimation.tsx, CrunchAnimation.tsx, globals.css). -->
+<style>
+/* bookcrunch.ai animations, copied unchanged from branch feat/book-loading-animation:
+   keyframes and timings from frontend/src/app/globals.css, markup from
+   components/book/ReadingAnimation.tsx and components/summary/CrunchAnimation.tsx.
+   Only the Tailwind classes are written out as plain CSS here. */
+.bc-anim{--foreground:#2b3550;--primary:#2f5bd3;--card:#ffffff;--border:#dde2ec;--input:#b9c1d1;--success:#2e8b57;--warning:#b7791f;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--foreground)}
+.bc-anim *,.bc-anim *::before,.bc-anim *::after{box-sizing:border-box;margin:0;padding:0;border:0 solid var(--border)}
+.bc-anim .backface-hidden{backface-visibility:hidden}
+.bc-anim .invisible{visibility:hidden}
+@property --read-line{syntax:"<number>";inherits:true;initial-value:0}
+
+@keyframes indeterminate{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+@keyframes crunch-hop{0%,100%{transform:rotateY(-30deg) rotateX(10deg) translateY(0)}20%{transform:rotateY(-24deg) rotateX(14deg) translateY(-10px) scaleY(1.04)}45%{transform:rotateY(-30deg) rotateX(10deg) translateY(0) scaleY(0.97)}}
+@keyframes crunch-fly{0%{transform:translate(0,0) rotate(0deg) scale(0.9);opacity:1}14%{transform:translate(4px,-56px) rotate(-12deg) scale(1)}50%{transform:translate(110px,-66px) rotate(160deg) scale(1)}86%{transform:translate(218px,44px) rotate(345deg) scale(0.85);opacity:1}100%{transform:translate(222px,56px) rotate(360deg) scale(0.6);opacity:0}}
+@keyframes crunch-gulp{0%{transform:rotate(3deg) scale(1)}20%{transform:rotate(3deg) scale(1.06)}50%,100%{transform:rotate(3deg) scale(1)}}
+@keyframes crunch-write{0%{width:0;opacity:1}10%,85%{width:100%;opacity:1}95%{width:100%;opacity:0}100%{width:0;opacity:0}}
+@keyframes read-float{from{transform:translateY(0)}to{transform:translateY(-8px)}}
+@keyframes read-lines{0%{--read-line:0}75%{--read-line:9}75.1%,100%{--read-line:0}}
+@keyframes read-pen{0%{transform:translate(11px,-37px)}8.33%{transform:translate(123.8px,-37px)}9.33%{transform:translate(11px,-23px)}16.67%{transform:translate(114.2px,-23px)}17.67%{transform:translate(11px,-9px)}25%{transform:translate(127.4px,-9px)}26%{transform:translate(11px,5px)}33.33%{transform:translate(104.6px,5px)}34.33%{transform:translate(11px,19px)}41.67%{transform:translate(121.4px,19px)}42.67%{transform:translate(11px,33px)}50%{transform:translate(116.6px,33px)}51%{transform:translate(11px,47px)}58.33%{transform:translate(126.2px,47px)}59.33%{transform:translate(11px,61px)}66.67%{transform:translate(97.4px,61px)}67.67%{transform:translate(11px,75px)}75%{transform:translate(80.6px,75px)}87.5%{transform:translate(176px,5px)}100%{transform:translate(11px,-37px)}}
+@keyframes read-wiggle{from{transform:translateY(0) rotate(-3deg)}to{transform:translateY(-4px) rotate(3deg)}}
+@keyframes read-turn{0%,74.9%{visibility:hidden;transform:translateZ(1px) rotateY(0deg)}75%{visibility:visible;transform:translateZ(1px) rotateY(0deg);animation-timing-function:cubic-bezier(0.45,0,0.55,1)}100%{visibility:visible;transform:translateZ(1px) rotateY(-180deg)}}
+@keyframes read-shade{0%,75%{opacity:0}81.25%{opacity:1}87.5%,100%{opacity:0}}
+@keyframes read-tag{from{transform:translateY(0) rotate(-2deg)}to{transform:translateY(-4px) rotate(2deg)}}
+@keyframes read-hop{0%{transform:translate(0,0)}30%{transform:translate(-24px,-30px)}62%{transform:translate(-80px,0)}78%{transform:translate(-80px,-8px)}100%{transform:translate(-80px,0)}}
+@keyframes read-close{from{transform:translateY(0) translateZ(2px) rotateY(0deg)}to{transform:translateY(-18px) translateZ(2px) rotateY(180deg)}}
+@keyframes read-edge{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes read-shadow{from{transform:translateY(0) scaleX(1)}to{transform:translateY(10px) scaleX(0.5)}}
+@keyframes read-pop{0%{transform:scale(0)}70%{transform:scale(1.15)}100%{transform:scale(1)}}
+
+/* motion-safe: as in the app, nothing moves for users who asked for less motion */
+@media (prefers-reduced-motion:no-preference){
+.animate-indeterminate{animation:indeterminate 1.6s ease-in-out infinite}
+.animate-crunch-hop{animation:crunch-hop 0.6s ease-in-out infinite}
+.animate-crunch-fly{animation:crunch-fly 1.8s cubic-bezier(0.35,0.1,0.4,1) infinite both}
+.animate-crunch-gulp{animation:crunch-gulp 0.6s ease-out 0.38s infinite}
+.animate-crunch-write{animation:crunch-write 6.4s linear infinite both}
+.animate-read-float{animation:read-float 1s ease-in-out infinite alternate}
+.animate-read-lines{animation:read-lines 3.6s linear infinite}
+.animate-read-pen{animation:read-pen 3.6s linear infinite}
+.animate-read-wiggle{animation:read-wiggle 0.3s ease-in-out infinite alternate}
+.animate-read-turn{animation:read-turn 3.6s linear infinite}
+.animate-read-shade{animation:read-shade 3.6s linear infinite}
+.animate-read-tag{animation:read-tag 0.8s ease-in-out infinite alternate}
+.animate-read-hop{animation:read-hop 1s cubic-bezier(0.3,0.5,0.4,1) both}
+.animate-read-close{animation:read-close 0.5s cubic-bezier(0.5,0,0.7,1) 0.15s both}
+.animate-read-edge{animation:read-edge 0.3s ease-out 0.4s both}
+.animate-read-shadow{animation:read-shadow 1s ease-out both}
+.animate-read-pop{animation:read-pop 0.4s ease-out 0.8s both}
+}
+/* motion-reduce: the summary lines are shown written, but pale */
+@media (prefers-reduced-motion:reduce){.crunch-line{width:100%!important;opacity:0.3}}
+
+</style>
+
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F4F6FA;color:#2B3550;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+a{color:#2F5BD3}a:hover{color:#2348AE}
+.card{background:#FFFFFF;border:1px solid #DDE2EC;border-radius:8px;box-shadow:0 1px 2px rgba(43,53,80,0.05)}
+.bk{display:flex;gap:16px;padding:16px;text-decoration:none;color:#2B3550}
+.bk:hover{border-color:#B9C1D1;box-shadow:0 6px 18px -8px rgba(43,53,80,0.18)}
+button:focus-visible,a:focus-visible{outline:2px solid #2F5BD3;outline-offset:2px}
+.serif,h1,.read{font-family:"Source Serif 4",Georgia,serif}
+.read p{font-size:18px}
+.bk{text-decoration:none;color:#2B3550;display:flex;flex-direction:column;gap:12px;min-width:0}
+.cv{position:relative;overflow:hidden;aspect-ratio:2/3;border-radius:6px;padding:16px 14px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 1px 2px rgba(43,53,80,0.08)}
+.bk,.bk:hover{padding:0;box-shadow:none}
+.bk:hover .cv{box-shadow:0 10px 24px -10px rgba(43,53,80,0.35)}
+.cvt{font-size:22px;line-height:1.15;overflow-wrap:anywhere;hyphens:auto;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.m-only{display:none}
+@media (max-width:1023px){.bgrid{grid-template-columns:repeat(3,minmax(0,1fr))!important}}
+@media (max-width:639px){.m-only{display:inline}.d-only{display:none!important}.hdr{padding:12px 16px!important}.hdr-email{display:none}.lib-main{padding:16px 16px 48px!important}.zone{min-height:0!important;padding:28px 20px!important;gap:16px!important}.zh{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.zp{display:none}.bgrid{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:24px 16px!important}.cvt{font-size:19px}.demo-note{font-size:13px!important}}
+</style>
+
+</head>
+<body>
+
+<div style="min-height: 1610px; background: #F4F6FA">
+  <header style="background: #FFFFFF; border-bottom: 1px solid #DDE2EC">
+    <div class="hdr" style="max-width: 1200px; margin: 0 auto; padding: 14px 32px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+      <a href="#" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: #2B3550"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2F5BD3" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5z"></path><path d="M12 6.5v13"></path></svg><span class="serif" style="font-size: 20px; font-weight: 600">bookcrunch<span style="color: #626C84; font-weight: 400">.ai</span></span></a>
+      <div style="display: flex; align-items: center; gap: 12px; font-size: 14px">
+        <span style="width: 32px; height: 32px; border-radius: 50%; background: #E3EAFA; color: #2F5BD3; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px" aria-hidden="true">R</span>
+        <span class="hdr-email" style="color: #626C84">reader@example.com</span>
+        <button type="button" style="height: 34px; padding: 0 12px; border: 1px solid #DDE2EC; background: #FFFFFF; border-radius: 8px; font: inherit; font-size: 14px; font-weight: 600; color: #2B3550; cursor: pointer">Log out</button>
+      </div>
+    </div>
+  </header>
+  <main class="lib-main" style="max-width: 1200px; margin: 0 auto; padding: 32px 32px 72px; box-sizing: border-box">
+    <section aria-labelledby="upload-title" class="zone" style="min-height: 380px; box-sizing: border-box; border-radius: 8px; padding: 40px 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; text-align: center; position: relative; background: #FFFFFF; border: 2px dashed #B9C1D1;">
+      <span style="width: 64px; height: 64px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: #E3EAFA;">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#2F5BD3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"></path><path d="M7.5 8.5 12 4l4.5 4.5"></path><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path></svg>
+      </span>
+      <div style="display: flex; flex-direction: column; gap: 8px; align-items: center">
+        <h1 id="upload-title" class="zh" style="margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15"><span class="d-only">Drop a book here</span><span class="m-only">Upload a book</span></h1>
+        <p class="zp" style="margin: 0; font-size: 16px; color: #626C84; max-width: 520px; line-height: 1.5">Get a summary in five minutes and ask the book questions. Every answer shows the passage it came from.</p>
+      </div>
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 12px">
+        <label for="f-upload" style="height: 44px; padding: 0 22px; border-radius: 8px; background: #2F5BD3; color: #FFFFFF; font-size: 15px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 10px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Choose a file</label>
+        <input id="f-upload" type="file" accept=".epub,.pdf" style="position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden">
+        <span class="d-only" style="font-size: 14px; color: #626C84">or drag it anywhere into this box</span>
+      </div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; font-size: 13px; color: #626C84">
+        <span style="height: 28px; padding: 0 12px; border-radius: 999px; background: #F4F6FA; display: inline-flex; align-items: center; font-weight: 600">EPUB</span>
+        <span style="height: 28px; padding: 0 12px; border-radius: 999px; background: #F4F6FA; display: inline-flex; align-items: center; font-weight: 600">PDF</span>
+      </div>
+    </section>
+
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin: 56px 0 20px">
+      <div style="display: flex; align-items: center; gap: 10px">
+        <h2 class="serif" style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em">My books</h2>
+        <span style="height: 22px; padding: 0 8px; border-radius: 999px; background: #F4F6FA; border: 1px solid #DDE2EC; color: #626C84; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center">3 books</span>
+      </div>
+    </div>
+    <div class="bgrid" style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 28px 28px"><a href="#" class="bk"><div class="cv" style="background: #2B3550; border: 1px solid #2B3550"><span style="font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: #C9CFDC; font-weight: 600">Thoreau</span><span class="serif cvt" style="color: #FFFFFF;">Walden</span></div><div style="display: flex; flex-direction: column; gap: 6px"><p class="serif" style="margin: 0; font-size: 17px; font-weight: 600; line-height: 1.25">Walden</p><div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: #626C84"><span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; background: #EAF5EF; color: #2B3550; font-weight: 600"><span style="width: 6px; height: 6px; border-radius: 50%; background: #2E8B57"></span>Ready</span><span>PDF · 114,634 words</span></div></div></a><a href="#" class="bk"><div class="cv" style="background: #E3EAFA; border: 1px solid #E3EAFA"><span style="font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: #4A5675; font-weight: 600">H. G. Wells</span><span class="serif cvt" style="color: #2B3550;">The Time Machine</span><span style="position: absolute; left: 0; bottom: 0; height: 4px; width: 60%; background: #2F5BD3"></span></div><div style="display: flex; flex-direction: column; gap: 6px"><p class="serif" style="margin: 0; font-size: 17px; font-weight: 600; line-height: 1.25">The Time Machine</p><div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: #626C84"><span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; background: #FBF3E6; color: #2B3550; font-weight: 600"><span style="width: 6px; height: 6px; border-radius: 50%; background: #2F5BD3"></span>Processing · 60%</span><span>EPUB · 32,149 words</span></div></div></a><a href="#" class="bk"><div class="cv" style="background: #FFFFFF; border: 1px solid #E8B4AE"><span style="font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: #626C84; font-weight: 600">Unknown author</span><span class="serif cvt" style="color: #626C84;">Lecture Notes on Rhetoric (scan)</span></div><div style="display: flex; flex-direction: column; gap: 6px"><p class="serif" style="margin: 0; font-size: 17px; font-weight: 600; line-height: 1.25">Lecture Notes on Rhetoric (scan)</p><div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: #626C84"><span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; background: #FDF2F1; color: #C0392B; font-weight: 600"><span style="width: 6px; height: 6px; border-radius: 50%; background: #C0392B"></span>Failed</span><span>PDF · open to retry</span></div></div></a></div>
+
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin: 52px 0 20px; padding-top: 32px; border-top: 1px solid #DDE2EC">
+      <div style="display: flex; align-items: center; gap: 10px">
+        <h2 class="serif" style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.01em">Demo library</h2>
+        <span style="height: 22px; padding: 0 8px; border-radius: 999px; background: #E3EAFA; color: #2F5BD3; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center">3 books</span>
+      </div>
+      <span class="demo-note" style="font-size: 14px; color: #626C84">Already processed — open one to try the summary and questions</span>
+    </div>
+    <div class="bgrid" style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 28px 28px"><a href="#" class="bk"><div class="cv" style="background: #2F5BD3; border: 1px solid #2F5BD3"><span style="font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: #DCE5FB; font-weight: 600">Marcus Aurelius</span><span class="serif cvt" style="color: #FFFFFF;">Meditations</span></div><div style="display: flex; flex-direction: column; gap: 6px"><p class="serif" style="margin: 0; font-size: 17px; font-weight: 600; line-height: 1.25">Meditations</p><div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: #626C84"><span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; background: #EAF5EF; color: #2B3550; font-weight: 600"><span style="width: 6px; height: 6px; border-radius: 50%; background: #2E8B57"></span>Ready</span><span>EPUB · 71,254 words</span></div></div></a><a href="#" class="bk"><div class="cv" style="background: #F4F6FA; border: 1px solid #DDE2EC"><span style="font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: #626C84; font-weight: 600">Jane Austen</span><span class="serif cvt" style="color: #2B3550; font-style: italic;">Pride and Prejudice</span></div><div style="display: flex; flex-direction: column; gap: 6px"><p class="serif" style="margin: 0; font-size: 17px; font-weight: 600; line-height: 1.25">Pride and Prejudice</p><div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: #626C84"><span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; background: #EAF5EF; color: #2B3550; font-weight: 600"><span style="width: 6px; height: 6px; border-radius: 50%; background: #2E8B57"></span>Ready</span><span>EPUB · 127,381 words</span></div></div></a><a href="#" class="bk"><div class="cv" style="background: #2B3550; border: 1px solid #2B3550"><span style="font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: #C9CFDC; font-weight: 600">Machiavelli</span><span class="serif cvt" style="color: #FFFFFF;">The Prince</span></div><div style="display: flex; flex-direction: column; gap: 6px"><p class="serif" style="margin: 0; font-size: 17px; font-weight: 600; line-height: 1.25">The Prince</p><div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: #626C84"><span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; background: #EAF5EF; color: #2B3550; font-weight: 600"><span style="width: 6px; height: 6px; border-radius: 50%; background: #2E8B57"></span>Ready</span><span>PDF · 52,930 words</span></div></div></a></div>
+  </main>
+</div>
+
+</body>
+</html>

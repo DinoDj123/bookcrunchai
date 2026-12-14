@@ -41,7 +41,10 @@ test("a new answer is shown although the earlier questions could not be loaded",
     await expect(page.getByRole("heading", { name: "My books" })).toBeVisible();
     await page.locator('input[type="file"]').setInputFiles(BOOK);
     await page.waitForURL(/\/books\/[0-9a-f-]+$/);
-    await expect(page.getByText("Ready", { exact: true })).toBeVisible({ timeout: 120_000 });
+    // Only what is on the screen: Next.js keeps the library page in the document, hidden (React
+    // Activity), and every ready demo book there has its own "Ready".
+    const ready = page.getByText("Ready", { exact: true }).filter({ visible: true });
+    await expect(ready).toBeVisible({ timeout: 120_000 });
   });
 
   const notLoaded = page.getByText("The earlier questions could not be loaded");

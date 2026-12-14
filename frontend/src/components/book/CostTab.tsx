@@ -27,13 +27,15 @@ const usd = new Intl.NumberFormat("en-US", {
 function UsageCells({ usage }: { usage: Usage }) {
   return (
     <>
-      <td className="px-3 py-2 text-right tabular-nums">
+      <td className="px-4 py-2.5 text-right tabular-nums sm:px-5">
         {usage.input_tokens.toLocaleString("en")}
       </td>
-      <td className="px-3 py-2 text-right tabular-nums">
+      <td className="px-4 py-2.5 text-right tabular-nums sm:px-5">
         {usage.output_tokens.toLocaleString("en")}
       </td>
-      <td className="px-3 py-2 text-right tabular-nums">{usd.format(Number(usage.cost_usd))}</td>
+      <td className="px-4 py-2.5 text-right tabular-nums sm:px-5">
+        {usd.format(Number(usage.cost_usd))}
+      </td>
     </>
   );
 }
@@ -64,10 +66,16 @@ export function CostTab({ bookId }: { bookId: string }) {
       </Alert>
     );
   }
-  if (!usage) return <Skeleton className="h-32 w-full" />;
+  if (!usage) {
+    return (
+      <div className="panel p-5">
+        <Skeleton className="h-32 w-full" />
+      </div>
+    );
+  }
   if (usage.steps.length === 0) {
     return (
-      <p className="text-muted-foreground">
+      <p className="panel text-muted-foreground p-5 text-base">
         No AI calls have been made for this book yet, so it has cost nothing so far.
       </p>
     );
@@ -75,23 +83,23 @@ export function CostTab({ bookId }: { bookId: string }) {
 
   return (
     // The table scrolls sideways by itself on a narrow screen; the page never does.
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="panel overflow-x-auto">
       <table className="w-full text-sm">
-        <caption className="text-muted-foreground caption-bottom px-3 py-2 text-left">
+        <caption className="text-muted-foreground caption-bottom px-4 py-2.5 text-left sm:px-5">
           Estimated cost of the AI calls made for this book.
         </caption>
         <thead>
           <tr className="bg-surface text-left">
-            <th scope="col" className="px-3 py-2 font-medium">
+            <th scope="col" className="px-4 py-2.5 font-medium sm:px-5">
               Step
             </th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">
+            <th scope="col" className="px-4 py-2.5 text-right font-medium sm:px-5">
               Input tokens
             </th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">
+            <th scope="col" className="px-4 py-2.5 text-right font-medium sm:px-5">
               Output tokens
             </th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">
+            <th scope="col" className="px-4 py-2.5 text-right font-medium sm:px-5">
               Cost
             </th>
           </tr>
@@ -99,7 +107,7 @@ export function CostTab({ bookId }: { bookId: string }) {
         <tbody className="divide-y border-y">
           {usage.steps.map((step) => (
             <tr key={step.step}>
-              <th scope="row" className="px-3 py-2 text-left font-normal">
+              <th scope="row" className="px-4 py-2.5 text-left font-normal sm:px-5">
                 {STEP_LABEL[step.step] ?? step.step}
               </th>
               <UsageCells usage={step} />
@@ -108,7 +116,7 @@ export function CostTab({ bookId }: { bookId: string }) {
         </tbody>
         <tfoot>
           <tr className="font-medium">
-            <th scope="row" className="px-3 py-2 text-left font-medium">
+            <th scope="row" className="px-4 py-2.5 text-left font-medium sm:px-5">
               Total
             </th>
             <UsageCells usage={usage.total} />

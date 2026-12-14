@@ -1,9 +1,10 @@
 "use client";
 
-import { PlusIcon, UploadIcon } from "lucide-react";
+import { Lock, PlusIcon, UploadIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { BookMark } from "@/components/Logo";
 import { errorMessage } from "@/lib/api";
 import { UPLOAD_EXTENSIONS, uploadBook, uploadProblem } from "@/lib/books";
 import { cn } from "@/lib/utils";
@@ -14,6 +15,10 @@ import { cn } from "@/lib/utils";
  *
  * The whole area is the label of a file input, so it works with the mouse, the keyboard and a
  * screen reader without extra code.
+ *
+ * On a phone (below 640 px) the area is a card aligned to the left, with a few shapes in its top
+ * right corner and a button the width of the card; from 640 px it is centred, for dropping a file,
+ * with larger shapes and the outline of a book in the bottom left corner.
  */
 export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) => void }) {
   const [dragging, setDragging] = useState(false);
@@ -67,25 +72,35 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
         }}
         onDrop={handleDrop}
         className={cn(
-          "bg-background flex cursor-pointer flex-col items-center justify-center gap-4 rounded-lg border-2 border-dashed px-5 py-7 text-center sm:min-h-[23.75rem] sm:gap-5.5 sm:px-8 sm:py-10",
+          "bg-background relative isolate flex cursor-pointer flex-col items-start justify-center gap-4 overflow-hidden rounded-lg border-2 border-dashed px-5 py-6 text-left sm:min-h-[23.75rem] sm:items-center sm:gap-5.5 sm:px-8 sm:py-10 sm:text-center",
           "border-input focus-within:border-ring focus-within:ring-ring/50 focus-within:ring-3",
           dragging && "border-primary bg-accent-softer",
           uploading && "cursor-progress opacity-70",
         )}
       >
-        <span
-          className={cn(
-            "flex size-16 items-center justify-center rounded-full",
-            dragging ? "bg-primary text-white" : "bg-accent-soft text-primary",
-          )}
-        >
-          <UploadIcon aria-hidden="true" className="size-7" />
+        {/* While a file is dragged over the area its background is accent-softer and the circle
+            blends into it; the ring, the dot and the outline stay. From 640 to 1023 px the
+            sentence is almost as wide as the area, so the shapes stay small, in the corner above
+            it; from 1024 px they are larger, beside the text. */}
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
+          <span className="bg-accent-softer absolute -top-17.5 -right-17.5 size-42.5 rounded-full sm:-top-25 sm:-right-20 sm:size-60 lg:-top-30 lg:-right-25 lg:size-75" />
+          <span className="border-primary/20 absolute top-19.5 right-5.5 size-7.5 rounded-full border-[1.5px] sm:top-31 sm:right-8 sm:size-9 lg:top-42 lg:right-24 lg:size-11" />
+          <span className="absolute top-16 right-16 size-2 rounded-full bg-[#f5b83d] sm:top-27 sm:right-27 sm:size-2.5 lg:top-37.5 lg:right-47.5 lg:size-3" />
+          {/* Only from 640 px: the outline of a book in the bottom left corner. */}
+          <BookMark
+            strokeWidth={0.8}
+            className="text-accent-soft absolute -bottom-20 -left-12.5 hidden size-65 rotate-10 sm:block"
+          />
         </span>
 
-        <span className="flex flex-col items-center gap-2">
-          {/* On a phone nothing is dragged, so the heading is left to screen readers and the
-              button below is the whole invitation. */}
-          <span className="sr-only font-serif text-[2.125rem] leading-[1.15] font-semibold -tracking-[0.02em] sm:not-sr-only">
+        <span className="bg-primary flex size-13 items-center justify-center rounded-[0.875rem] text-white sm:size-16 sm:rounded-[1rem]">
+          <UploadIcon aria-hidden="true" className="size-6 sm:size-7" />
+        </span>
+
+        <span className="flex flex-col items-start gap-2 sm:items-center">
+          {/* On a phone nothing is dragged, so the heading asks for an upload and the sentence and
+              "or drag it" are left out. */}
+          <span className="font-serif text-[1.375rem] leading-7 font-semibold -tracking-[0.02em] sm:text-[2.125rem] sm:leading-[1.15]">
             {uploading ? (
               "Uploading…"
             ) : dragging ? (
@@ -103,10 +118,10 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
           </span>
         </span>
 
-        <span className="flex flex-col items-center gap-3">
+        <span className="flex w-full flex-col items-stretch gap-3 sm:w-auto sm:items-center">
           {/* Looks like a button; the control is the file input below, which the whole area
               labels. */}
-          <span className="bg-primary inline-flex h-11 items-center gap-2.5 rounded-lg px-5.5 text-[0.9375rem] font-semibold text-white">
+          <span className="bg-primary flex h-12 w-full items-center justify-center gap-2.5 rounded-lg px-5.5 text-[0.9375rem] font-semibold text-white sm:inline-flex sm:h-11 sm:w-auto">
             <PlusIcon aria-hidden="true" className="size-4.5" strokeWidth={2.2} />
             {uploading ? "Uploading…" : "Choose a file"}
           </span>
@@ -115,7 +130,7 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
           </span>
         </span>
 
-        <span className="text-muted-foreground flex flex-wrap items-center justify-center gap-2 text-[0.8125rem]">
+        <span className="text-muted-foreground flex flex-wrap items-center justify-start gap-2 text-[0.8125rem] sm:justify-center">
           <span className="bg-surface flex h-7 items-center rounded-full px-3 font-semibold">
             EPUB
           </span>
@@ -125,7 +140,9 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
           <span>up to 50 MB</span>
         </span>
 
+        {/* The id lets the button of the empty "My books" open this input too. */}
         <input
+          id="book-file"
           type="file"
           accept={UPLOAD_EXTENSIONS.join(",")}
           disabled={uploading}
@@ -136,8 +153,14 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
       </label>
       {/* Outside the label, so it is the description of the file input and not part of its name.
           The second sentence is FR-015: every book query is filtered by owner. */}
-      <p id="upload-note" className="text-muted-foreground text-center text-[0.8125rem]">
-        Upload only books you have the right to use. Your books are never visible to other users.
+      <p
+        id="upload-note"
+        className="text-muted-foreground flex items-start gap-2.5 px-1 text-sm sm:items-center sm:justify-center sm:gap-2 sm:text-center sm:text-[0.8125rem]"
+      >
+        <Lock aria-hidden="true" className="mt-0.5 size-4.5 shrink-0 sm:mt-0 sm:size-4" />
+        <span>
+          Upload only books you have the right to use. Your books are never visible to other users.
+        </span>
       </p>
       {/* Always in the page, so that a screen reader announces the text when it appears. */}
       <p id="upload-problem" role="alert" className="text-destructive text-sm empty:hidden">

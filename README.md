@@ -5,7 +5,7 @@ Montenegrin) and ask questions with answers that cite the exact passage.
 
 Four-week team project, AI-DEV 2026, by two developers: Dino Đerekerac (Track A: parsing and the
 LLM pipeline) and Daris Velović (Track B: the platform, the interface and the deployment).
-Deployed at <https://proxy-production-43ff3358.up.railway.app>.
+Deployed at <https://app.bookcrunch.online>; the landing page is at <https://bookcrunch.online>.
 
 | Document | What is in it |
 |---|---|
@@ -372,8 +372,8 @@ worker dumps the database to the storage volume every day and keeps the newest 7
 the plan the demo runs on. A trial restore of such a dump and plan B for the presentation (the
 application on a developer's machine, from a dump, if Railway is not available) are under
 "Backups" in the guide. The API writes no line per request (no access log), so the logs keep no
-client addresses (specification 4.2). Deployed since 01.12.2026 at
-<https://proxy-production-43ff3358.up.railway.app>; what has and has not been checked there is at
+client addresses (specification 4.2). Deployed since 01.12.2026, at
+<https://app.bookcrunch.online> since 14.12.2026; what has and has not been checked there is at
 the top of the guide.
 
 ## Measured on the deployed application

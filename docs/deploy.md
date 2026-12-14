@@ -5,7 +5,8 @@ Railway builds the services from the Dockerfiles in this repository and deploys 
 push. Docker Compose (`docker-compose.yml`) is for local development only.
 
 > **Status (10.12.2026): deployed, and every requirement FR-001 to FR-016 tried on it.** The
-> application runs at <https://proxy-production-43ff3358.up.railway.app>, in the Railway project
+> application runs at <https://app.bookcrunch.online> (since 14.12.2026; Railway's own address
+> <https://proxy-production-43ff3358.up.railway.app> still works), in the Railway project
 > `bookcrunch`, since 01.12.2026. On 10.12.2026 `backend` runs `main` at `2452aaf` (the merge of
 > #82) and `frontend` at `c704cb3` (the merge of #80; the merges after it changed nothing in
 > `frontend/`), by Railway's list of deployments.
@@ -140,6 +141,15 @@ needs. The settings below are few, so they are set by hand once and written down
 6. **proxy:** a new service from the repository, **root directory `/proxy`**. Variables below.
    Settings → Networking: **Generate domain** with target port **8080**. That address
    (`https://<name>.up.railway.app`) is the application.
+   **Custom domain:** on the same screen, **Custom Domain** `app.bookcrunch.online`, port **8080**.
+   Railway shows a CNAME (`app` → `<name>.up.railway.app`) and a TXT record
+   (`_railway-verify.app`); both go into Cloudflare, which holds the DNS of `bookcrunch.online`, as
+   **DNS only** (grey cloud). The Hobby plan allows one custom domain per service, so the root
+   domain `bookcrunch.online` is not on Railway: it is the landing page on Netlify (repository
+   `darisvelovic11/bookcrunch-landing`; `@` → `apex-loadbalancer.netlify.com`,
+   `www` → `bookcrunch.netlify.app`). The session cookie has no `Domain` attribute, so an address
+   change means logging in again; nothing in the code or the CORS settings depends on the domain,
+   because Caddy serves the pages and `/api` from one origin.
 7. Optional: in each of the three services from the repository set **watch paths**
    (`/backend/**`, `/frontend/**`, `/proxy/**`), so a push rebuilds only the services whose files
    changed.
@@ -207,7 +217,7 @@ processed for the demo.
 Check afterwards:
 
 ```bash
-curl -i https://proxy-production-43ff3358.up.railway.app/api/v1/health      # 200 {"status":"ok"}
+curl -i https://app.bookcrunch.online/api/v1/health      # 200 {"status":"ok"}
 ```
 
 Then open the address in a browser, register and upload a small EPUB.

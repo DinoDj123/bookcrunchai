@@ -215,13 +215,14 @@ def test_a_verbatim_part_in_another_passage_is_accepted_for_that_passage() -> No
 
 
 def test_the_longest_verbatim_part_of_all_passages_is_kept() -> None:
-    # The cited passage has 14 of the 16 words, the other one 15.
-    quote = "and it is necessary for a prince to have the people friendly, otherwise he has none"
+    # The cited passage has 14 of the 16 words, the other one 15. Passage 2 has no negation
+    # after its part ("has no security" would reject it, test_negations_are_recognised).
+    quote = "and it is necessary for a prince to have the people friendly, otherwise he has little"
     passages = (
         passage(1, "Thus it is necessary for a prince to have the people friendly, otherwise he "
                    "has nothing."),
         passage(2, "And it is necessary for a prince to have the people friendly, otherwise he "
-                   "has no security in adversity."),
+                   "has small security in adversity."),
     )  # fmt: skip
     llm = FakeLLMClient([reply(("The people must be friendly.", [(1, quote)]))])
     draft = ask(llm, passages)
@@ -263,6 +264,20 @@ def test_the_longest_verbatim_part_of_all_passages_is_kept() -> None:
         (TEXT_1, "this is the sole duty that belongs to a ruler"),
         # The ellipsis hides a word of the passage ("yet") and joins two sentences.
         (STIRRED, "it is to go about a man's work that I am stirred up...Am I then unwilling"),
+        # A negation of the passage replaced at an end of the quote: the part would say the
+        # opposite of the passage.
+        (
+            "It is not true that a prince must always keep his word.",
+            "It's true that a prince must always keep his word",
+        ),
+        (
+            "A prince must never rely on mercenaries in time of war.",
+            "always rely on mercenaries in time of war",
+        ),
+        (
+            "The prince knows that they can't be trusted with arms in time of war.",
+            "can be trusted with arms in time of war",
+        ),
     ],
 )
 def test_a_quote_that_is_not_nearly_verbatim_removes_the_statement(text: str, quote: str) -> None:
@@ -272,6 +287,78 @@ def test_a_quote_that_is_not_nearly_verbatim_removes_the_statement(text: str, qu
     assert draft.citations == ()
     assert any("is not in the passages" in w for w in draft.warnings)
     assert any("removed statement 1 without a verified quote" in w for w in draft.warnings)
+
+
+def test_a_longest_part_that_fails_is_not_replaced_by_a_shorter_one() -> None:
+    # The cited passage has the longest part (9 of 10 words), but "is" is left out next to it and
+    # "not" is next to it there; the 8 words of passage 2 are not accepted instead.
+    passages = (
+        passage(1, "It is not true that a prince must always keep his word."),
+        passage(2, "Many believe that a prince must always keep his word."),
+    )
+    quote = "is true that a prince must always keep his word"
+    llm = FakeLLMClient([reply(("A prince must keep his word.", [(1, quote)]))])
+    draft = ask(llm, passages)
+    assert not draft.answerable
+    assert draft.citations == ()
+    assert any("is not in the passages" in w for w in draft.warnings)
+
+
+def test_a_replaced_word_next_to_no_negation_keeps_the_verbatim_part() -> None:
+    # pp-03 of the evaluation: gemma3:12b wrote "she proceeded" for "he proceeded" (22 of 23).
+    text = (
+        "After discharging his conscience on that head, he proceeded to inform them, with many "
+        "rapturous expressions, of his happiness in having obtained the affection of their "
+        "amiable neighbour, Miss Lucas, and then explained that it was merely with the view of "
+        "enjoying her society."
+    )
+    quote = (
+        "she proceeded to inform them, with many rapturous expressions, of his happiness in "
+        "having obtained the affection of their amiable neighbour, Miss Lucas"
+    )
+    llm = FakeLLMClient([reply(("Mr. Collins is to marry Charlotte Lucas.", [(1, quote)]))])
+    draft = ask(llm, (passage(1, text),))
+    assert draft.answerable
+    assert draft.citations[0].quote == quote.replace("she proceeded", "proceeded")
+    assert any("22 of 23 words, in passage 1" in w for w in draft.warnings)
+
+
+def test_a_quote_that_differs_only_in_punctuation_is_not_called_shortened() -> None:
+    text = "The people are the best fortress of a prince."
+    quote = "the people, are the best fortress"
+    llm = FakeLLMClient([reply(("The people protect a prince.", [(1, quote)]))])
+    draft = ask(llm, (passage(1, text),))
+    assert draft.citations[0].quote == "The people are the best fortress"
+    assert any(
+        "statement 1: quote matched apart from punctuation, in passage 1 (given for passage 1)" in w
+        for w in draft.warnings
+    )
+    assert not any("shortened" in w for w in draft.warnings)
+
+
+@pytest.mark.parametrize(
+    ("key", "negation"),
+    [
+        ("not", True),
+        ("cannot", True),
+        ("can't", True),
+        ("nije", True),
+        ("nikada", True),
+        ("now", False),
+        ("note", False),
+        ("nebo", False),
+    ],
+)
+def test_negations_are_recognised(key: str, negation: bool) -> None:
+    assert qa._is_negation(key) is negation
+
+
+def test_a_typographic_apostrophe_in_a_negation_is_recognised() -> None:
+    text = "The prince knows that they can’t be trusted with arms in time of war."
+    assert find_verbatim_part("can be trusted with arms in time of war", text) is None
+    assert find_verbatim_part("be trusted with arms in time of war today", text) == (
+        "be trusted with arms in time of war"
+    )
 
 
 def test_a_verbatim_part_starts_and_ends_at_words_of_the_passage() -> None:

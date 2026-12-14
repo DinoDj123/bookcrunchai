@@ -24,11 +24,13 @@ Steps:
      passage, with a warning. A quote found in no passage as it is (the model added or changed a
      word at one of its ends) is shortened to its longest unbroken run of whole words that is in a
      passage (the longest of all passages; the cited one on a tie), if that run has at least
-     MIN_PART_WORDS words, at most MAX_MISSING_WORDS words of the quote are left out and none of
-     them is in the passage next to the run; the stored quote is again the passage's own text, so
-     the rule of validate_answer() still holds (warning "quote shortened to its verbatim part"). A
-     statement without a verified quote is removed (warning); if none is left, the book does not
-     answer the question.
+     MIN_PART_WORDS words, at most MAX_MISSING_WORDS words of the quote are left out, none of
+     them is in the passage next to the run and the passage has no negation (NEGATIONS) next to
+     the run on a side where words are left out; if the longest run fails, the quote is rejected.
+     The stored quote is again the passage's own text, so the rule of validate_answer() still
+     holds (warning "quote shortened to its verbatim part", or "quote matched apart from
+     punctuation" when no word is left out). A statement without a verified quote is removed
+     (warning); if none is left, the book does not answer the question.
   5. Citations are numbered 1..n in the order of first use (the same chunk and quote share a
      number); the markers [n] go at the end of their statement, before its final punctuation.
 """
@@ -38,7 +40,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
-from difflib import SequenceMatcher
+from difflib import Match, SequenceMatcher
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -117,11 +119,20 @@ _QUOTE_WRAPPING = " \"'.,;:"
 # A quote that is not in the passages as it is (a word added or changed at either end) is replaced
 # by its longest unbroken run of whole words that is, if that run has at least MIN_PART_WORDS words
 # and at most MAX_MISSING_WORDS words of the quote are left out (find_verbatim_part()). The words
-# left out must not be in the passage within _NEAR_WORDS words of the run, or the model left out
-# or changed a word inside the quote, which can turn its meaning around.
+# left out on a side must not be in the passage among the len(left out) + _NEAR_WORDS words next
+# to the run on that side, or the model left out or changed a word inside the quote, which can
+# turn its meaning around.
 MIN_PART_WORDS = 6
 MAX_MISSING_WORDS = 2
 _NEAR_WORDS = 3
+# Nor may the passage have a negation among the len(left out) + 1 words next to the run on a side
+# where words of the quote are left out: the model replaced "not", "never" or "can't" with a word
+# of its own ("It's true" for "It is not true"), and the run would say the opposite. Compared
+# with the words' keys (_comparable(): case folded, typographic apostrophe as "'"); besides these,
+# every word that ends in "n't" is a negation (_is_negation()).
+NEGATIONS = frozenset(
+    {"not", "no", "never", "nor", "cannot", "ne", "ni", "nije", "nisu", "nikad", "nikada"}
+)
 
 _SPACE_BEFORE_PUNCTUATION = re.compile(r"\s+([.,;:!?])")
 # Between the words of a quote or a passage when a verbatim part is looked for (_words()).
@@ -405,10 +416,21 @@ def _words(text: str) -> list[_Word]:
     return words
 
 
-def _verbatim_part(quote_keys: list[str], text: str) -> tuple[str, int] | None:
-    """The longest unbroken run of the words of a quote (quote_keys) that is in text, as the part
-    of text (whitespace collapsed) it is and its number of words; None unless it passes the rules
-    of find_verbatim_part()."""
+def _is_negation(key: str) -> bool:
+    """A word key (_Word.key) that negates: one of NEGATIONS or a word ending in "n't"."""
+    return key in NEGATIONS or key.endswith("n't")
+
+
+@dataclass(frozen=True, slots=True)
+class _Run:
+    text: str  # the part of the passage (whitespace collapsed) that the run is
+    count: int  # its number of words
+    accepted: bool  # it passes the rules of find_verbatim_part()
+
+
+def _longest_run(quote_keys: list[str], text: str) -> _Run | None:
+    """The longest unbroken run of the words of a quote (quote_keys) that is in text, and whether
+    it passes the rules of find_verbatim_part(); None if no word of the quote is in text."""
     text = collapse_spaces(text)
     words = _words(text)
     keys = [word.key for word in words]
@@ -417,29 +439,42 @@ def _verbatim_part(quote_keys: list[str], text: str) -> tuple[str, int] | None:
     match = SequenceMatcher(None, quote_keys, keys, autojunk=False).find_longest_match(
         0, len(quote_keys), 0, len(keys)
     )
-    if match.size < MIN_PART_WORDS or len(quote_keys) - match.size > MAX_MISSING_WORDS:
+    if match.size == 0:
         return None
+    first, last = words[match.b], words[match.b + match.size - 1]
+    return _Run(text[first.start : last.end], match.size, _run_accepted(quote_keys, keys, match))
+
+
+def _run_accepted(quote_keys: list[str], keys: list[str], match: Match) -> bool:
+    """The rules of find_verbatim_part() for the run match of quote_keys in the passage keys."""
+    if match.size < MIN_PART_WORDS or len(quote_keys) - match.size > MAX_MISSING_WORDS:
+        return False
+    before = quote_keys[: match.a]
+    after = quote_keys[match.a + match.size :]
+    end = match.b + match.size
     # The words of the quote that are not kept must not be in the passage next to the part:
     # there the model left a word of the passage out or changed one inside the quote
     # ("It is [not] true that ..."), and the part would not say what the passage says.
-    before = quote_keys[: match.a]
-    after = quote_keys[match.a + match.size :]
     near_before = keys[max(0, match.b - len(before) - _NEAR_WORDS) : match.b]
-    near_after = keys[match.b + match.size : match.b + match.size + len(after) + _NEAR_WORDS]
+    near_after = keys[end : end + len(after) + _NEAR_WORDS]
     if set(before).intersection(near_before) or set(after).intersection(near_after):
-        return None
-    first, last = words[match.b], words[match.b + match.size - 1]
-    return text[first.start : last.end], match.size
+        return False
+    # Nor may a negation of the passage be next to the part on a side where words are left out:
+    # the model replaced it ("It's true" for "It is not true", "can" for "can't").
+    negation_before = keys[max(0, match.b - len(before) - 1) : match.b] if before else []
+    negation_after = keys[end : end + len(after) + 1] if after else []
+    return not any(_is_negation(key) for key in [*negation_before, *negation_after])
 
 
 def find_verbatim_part(quote: str, text: str) -> str | None:
     """For a quote the model did not copy exactly (find_quote() comes first): its longest unbroken
     run of whole words that is in text, compared as in find_quote() and without the punctuation
     around words, as the part of text it is. None unless the run has at least MIN_PART_WORDS words,
-    at most MAX_MISSING_WORDS words of the quote are left out, and none of those is in the passage
-    next to the run."""
-    found = _verbatim_part([word.key for word in _words(collapse_spaces(quote))], text)
-    return found[0] if found else None
+    at most MAX_MISSING_WORDS words of the quote are left out, none of those is in the passage
+    next to the run, and the passage has no negation (NEGATIONS) next to the run on a side where
+    words are left out."""
+    run = _longest_run([word.key for word in _words(collapse_spaces(quote))], text)
+    return run.text if run is not None and run.accepted else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -453,7 +488,8 @@ def _verify(
 ) -> _Verified | None:
     """The citation's quote in its passage, or else in another passage of the prompt; if it is in
     none of them as it is, its longest verbatim part (find_verbatim_part()) in any of them, in the
-    cited passage on a tie."""
+    cited passage on a tie. If that longest run fails the rules, the quote is rejected: a shorter
+    run of another passage is not tried (the longest one shows how the model read the passage)."""
     by_number = {item.number: item for item in in_prompt}
     preview = citation.quote[:60]
     cited = by_number.get(citation.passage)
@@ -469,19 +505,25 @@ def _verify(
             return _Verified(item.passage.chunk_id, found)
 
     quote_keys = [word.key for word in _words(collapse_spaces(citation.quote))]
-    best: tuple[_InPrompt, str, int] | None = None
+    best: tuple[_InPrompt, _Run] | None = None
     for item in [cited, *others] if cited is not None else others:  # the cited one wins a tie
-        part = _verbatim_part(quote_keys, item.text)
-        if part is not None and (best is None or part[1] > best[2]):
-            best = (item, *part)
-    if best is not None:
-        item, text, count = best
-        warnings.append(
-            f"statement {statement_number}: quote shortened to its verbatim part, {count} "
-            f"of {len(quote_keys)} words, in passage {item.number} (given for passage "
-            f"{citation.passage}): {preview!r}"
-        )
-        return _Verified(item.passage.chunk_id, text)
+        run = _longest_run(quote_keys, item.text)
+        if run is not None and (best is None or run.count > best[1].count):
+            best = (item, run)
+    if best is not None and best[1].accepted:
+        item, run = best
+        where = f"in passage {item.number} (given for passage {citation.passage})"
+        if run.count == len(quote_keys):  # every word kept: only punctuation differs
+            warnings.append(
+                f"statement {statement_number}: quote matched apart from punctuation, "
+                f"{where}: {preview!r}"
+            )
+        else:
+            warnings.append(
+                f"statement {statement_number}: quote shortened to its verbatim part, "
+                f"{run.count} of {len(quote_keys)} words, {where}: {preview!r}"
+            )
+        return _Verified(item.passage.chunk_id, run.text)
     warnings.append(
         f"statement {statement_number}: the quote given for passage {citation.passage} is not "
         f"in the passages: {preview!r}"

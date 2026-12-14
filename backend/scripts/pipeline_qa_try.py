@@ -214,6 +214,7 @@ async def ask(
 
     statements_given, citations_given = raw_counts(llm.texts[texts:], question.language)
     not_found = sum("is not in the passages" in w for w in draft.warnings)
+    # "quote matched apart from punctuation" (no word left out) is not counted as shortened.
     shortened = sum("quote shortened to its verbatim part" in w for w in draft.warnings)
     removed = sum(w.startswith("removed statement") for w in draft.warnings)
     by_chunk = {p.chunk_id: p for p in passages}

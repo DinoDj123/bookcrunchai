@@ -75,16 +75,18 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const fieldIcon =
     "text-muted-foreground pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2";
 
+  // On a desktop screen less than 800 px high the spacing is tighter and the heading smaller, so
+  // that the form and the card about the demo books fit without scrolling.
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-6 lg:[@media(max-height:50rem)]:gap-5">
       <div className="flex flex-col gap-2">
-        <h1 className="font-serif text-[2.375rem] leading-tight font-semibold -tracking-[0.015em] sm:text-5xl">
+        <h1 className="font-serif text-[2.375rem] leading-tight font-semibold -tracking-[0.015em] sm:text-5xl lg:[@media(max-height:50rem)]:text-[2.5rem]">
           {text.title}
         </h1>
         <p className="text-muted-foreground text-[1.0625rem]">{text.lead}</p>
       </div>
 
-      <form onSubmit={submit} className="flex flex-col gap-6">
+      <form onSubmit={submit} className="flex flex-col gap-6 lg:[@media(max-height:50rem)]:gap-4">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="email" className="text-[0.9375rem] leading-normal font-semibold">
             Email
@@ -158,12 +160,31 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         </Button>
       </form>
 
-      <p className="text-muted-foreground border-t pt-6 text-base">
+      <p className="text-muted-foreground border-t pt-6 text-base lg:[@media(max-height:50rem)]:pt-5">
         {text.otherQuestion}{" "}
         <Link href={text.otherHref} className="text-primary underline underline-offset-4">
           {text.otherLabel}
         </Link>
       </p>
+
+      {/* Three small covers and a sentence about the demo library; not shown on a phone. The
+          titles are those of the demo seed (backend/app/worker/demo_seed.py). */}
+      <div className="bg-surface mt-4 hidden items-center gap-4 rounded-lg px-4 py-3.5 sm:flex lg:[@media(max-height:50rem)]:mt-1">
+        <span aria-hidden="true" className="relative h-16 w-22 shrink-0">
+          <span className="bg-foreground border-surface absolute top-1 left-0 h-14 w-9.5 -rotate-8 rounded border-[1.5px]" />
+          <span className="bg-primary border-surface absolute top-1 left-6 h-14 w-9.5 rounded border-[1.5px]" />
+          <span className="bg-accent-soft border-surface absolute top-1 left-12 h-14 w-9.5 rotate-8 rounded border-[1.5px]" />
+        </span>
+        <div className="flex flex-col gap-0.5">
+          <h2 className="font-serif text-base leading-5 font-semibold">
+            Three demo books are waiting inside
+          </h2>
+          <p className="text-muted-foreground text-[0.8125rem] leading-[1.125rem]">
+            Pride and Prejudice, The Prince and Meditations are already processed, so you can try
+            the summary and questions right away.
+          </p>
+        </div>
+      </div>
     </div>
   );
 }

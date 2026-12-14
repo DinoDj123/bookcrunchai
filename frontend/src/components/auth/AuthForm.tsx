@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, EyeOff } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -69,6 +69,11 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   // Fields and the button are 52 px high on a phone and 54 px from 640 px, with 16 px text: large
   // enough to tap, and no zoom on focus in mobile Safari.
   const field = "h-13 px-4 text-base sm:h-[3.375rem] md:text-base";
+  // An input is transparent, and on a phone there is decoration behind the form. Not part of
+  // `field`: the button uses that too, and the white would replace its blue.
+  const input = cn(field, "bg-background pl-12");
+  const fieldIcon =
+    "text-muted-foreground pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2";
 
   return (
     <div className="flex flex-col gap-6">
@@ -84,16 +89,19 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           <Label htmlFor="email" className="text-[0.9375rem] leading-normal font-semibold">
             Email
           </Label>
-          <Input
-            id="email"
-            type="email"
-            autoComplete="email"
-            placeholder="you@example.com"
-            required
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            className={field}
-          />
+          <div className="relative">
+            <Mail aria-hidden="true" className={fieldIcon} />
+            <Input
+              id="email"
+              type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              className={input}
+            />
+          </div>
         </div>
 
         <div className="flex flex-col gap-1.5">
@@ -101,6 +109,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             Password
           </Label>
           <div className="relative">
+            <Lock aria-hidden="true" className={fieldIcon} />
             <Input
               id="password"
               type={passwordShown ? "text" : "password"}
@@ -111,7 +120,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               aria-describedby={isRegister ? "password-hint" : undefined}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className={cn(field, "pr-13")}
+              className={cn(input, "pr-13")}
             />
             {/* The name is text for screen readers, not an aria-label: "Password" must stay the
                 label of the field alone (the end-to-end tests find the field by it). */}
@@ -143,8 +152,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           </Alert>
         )}
 
-        <Button type="submit" disabled={pending} className={cn(field, "mt-1 font-semibold")}>
+        <Button type="submit" disabled={pending} className={cn(field, "mt-1 gap-2 font-semibold")}>
           {pending ? text.pending : text.submit}
+          {!pending && <ArrowRight aria-hidden="true" className="size-4.5" />}
         </Button>
       </form>
 

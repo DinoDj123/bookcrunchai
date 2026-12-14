@@ -1,6 +1,6 @@
 "use client";
 
-import { PlusIcon, UploadIcon } from "lucide-react";
+import { Lock, PlusIcon, UploadIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -14,6 +14,9 @@ import { cn } from "@/lib/utils";
  *
  * The whole area is the label of a file input, so it works with the mouse, the keyboard and a
  * screen reader without extra code.
+ *
+ * On a phone (below 640 px) the area is a card aligned to the left, with a few shapes in its top
+ * right corner and a button the width of the card; from 640 px it is centred, for dropping a file.
  */
 export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) => void }) {
   const [dragging, setDragging] = useState(false);
@@ -67,25 +70,34 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
         }}
         onDrop={handleDrop}
         className={cn(
-          "bg-background flex cursor-pointer flex-col items-center justify-center gap-4 rounded-lg border-2 border-dashed px-5 py-7 text-center sm:min-h-[23.75rem] sm:gap-5.5 sm:px-8 sm:py-10",
+          "bg-background relative isolate flex cursor-pointer flex-col items-start justify-center gap-4 overflow-hidden rounded-lg border-2 border-dashed px-5 py-6 text-left sm:min-h-[23.75rem] sm:items-center sm:gap-5.5 sm:px-8 sm:py-10 sm:text-center",
           "border-input focus-within:border-ring focus-within:ring-ring/50 focus-within:ring-3",
           dragging && "border-primary bg-accent-softer",
           uploading && "cursor-progress opacity-70",
         )}
       >
-        <span
-          className={cn(
-            "flex size-16 items-center justify-center rounded-full",
-            dragging ? "bg-primary text-white" : "bg-accent-soft text-primary",
-          )}
-        >
-          <UploadIcon aria-hidden="true" className="size-7" />
+        {/* Decoration of the phone layout only. */}
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 sm:hidden">
+          <span className="bg-accent-softer absolute -top-17.5 -right-17.5 size-42.5 rounded-full" />
+          <span className="border-primary/20 absolute top-19.5 right-5.5 size-7.5 rounded-full border-[1.5px]" />
+          <span className="absolute top-16 right-16 size-2 rounded-full bg-[#f5b83d]" />
         </span>
 
-        <span className="flex flex-col items-center gap-2">
-          {/* On a phone nothing is dragged, so the heading is left to screen readers and the
-              button below is the whole invitation. */}
-          <span className="sr-only font-serif text-[2.125rem] leading-[1.15] font-semibold -tracking-[0.02em] sm:not-sr-only">
+        <span
+          className={cn(
+            "flex size-13 items-center justify-center rounded-[0.875rem] sm:size-16 sm:rounded-full",
+            dragging
+              ? "bg-primary text-white"
+              : "bg-primary sm:bg-accent-soft sm:text-primary text-white",
+          )}
+        >
+          <UploadIcon aria-hidden="true" className="size-6 sm:size-7" />
+        </span>
+
+        <span className="flex flex-col items-start gap-2 sm:items-center">
+          {/* On a phone nothing is dragged, so the heading asks for an upload and the sentence and
+              "or drag it" are left out. */}
+          <span className="font-serif text-[1.375rem] leading-7 font-semibold -tracking-[0.02em] sm:text-[2.125rem] sm:leading-[1.15]">
             {uploading ? (
               "Uploading…"
             ) : dragging ? (
@@ -103,10 +115,10 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
           </span>
         </span>
 
-        <span className="flex flex-col items-center gap-3">
+        <span className="flex w-full flex-col items-stretch gap-3 sm:w-auto sm:items-center">
           {/* Looks like a button; the control is the file input below, which the whole area
               labels. */}
-          <span className="bg-primary inline-flex h-11 items-center gap-2.5 rounded-lg px-5.5 text-[0.9375rem] font-semibold text-white">
+          <span className="bg-primary flex h-12 w-full items-center justify-center gap-2.5 rounded-lg px-5.5 text-[0.9375rem] font-semibold text-white sm:inline-flex sm:h-11 sm:w-auto">
             <PlusIcon aria-hidden="true" className="size-4.5" strokeWidth={2.2} />
             {uploading ? "Uploading…" : "Choose a file"}
           </span>
@@ -115,7 +127,7 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
           </span>
         </span>
 
-        <span className="text-muted-foreground flex flex-wrap items-center justify-center gap-2 text-[0.8125rem]">
+        <span className="text-muted-foreground flex flex-wrap items-center justify-start gap-2 text-[0.8125rem] sm:justify-center">
           <span className="bg-surface flex h-7 items-center rounded-full px-3 font-semibold">
             EPUB
           </span>
@@ -136,8 +148,14 @@ export function UploadDropzone({ onUploaded }: { onUploaded: (bookId: string) =>
       </label>
       {/* Outside the label, so it is the description of the file input and not part of its name.
           The second sentence is FR-015: every book query is filtered by owner. */}
-      <p id="upload-note" className="text-muted-foreground text-center text-[0.8125rem]">
-        Upload only books you have the right to use. Your books are never visible to other users.
+      <p
+        id="upload-note"
+        className="text-muted-foreground flex items-start gap-2.5 px-1 text-sm sm:justify-center sm:text-center sm:text-[0.8125rem]"
+      >
+        <Lock aria-hidden="true" className="mt-0.5 size-4.5 shrink-0 sm:hidden" />
+        <span>
+          Upload only books you have the right to use. Your books are never visible to other users.
+        </span>
       </p>
       {/* Always in the page, so that a screen reader announces the text when it appears. */}
       <p id="upload-problem" role="alert" className="text-destructive text-sm empty:hidden">

@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { BookCover } from "@/components/book/BookCover";
 import { StatusBadge } from "@/components/book/StatusBadge";
 import { UploadDropzone } from "@/components/library/UploadDropzone";
+import { BookMark } from "@/components/Logo";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { errorMessage } from "@/lib/api";
@@ -49,15 +50,39 @@ function BookCard({ book, progress }: { book: BookListItem; progress: number | n
 
 const GRID = "grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 sm:gap-7 lg:grid-cols-5";
 
+/** The books of a list, or `empty` when there are none: a card with the mark and `emptyHint`
+ *  below it when a hint is given, otherwise a dashed box. */
 function BookGrid({
   books,
   progress,
   empty,
+  emptyHint,
 }: {
   books: BookListItem[];
   progress: Progress;
   empty: string;
+  emptyHint?: string;
 }) {
+  if (books.length === 0 && emptyHint) {
+    return (
+      <div className="panel relative isolate flex items-center gap-3.5 overflow-hidden p-4.5">
+        <BookMark
+          strokeWidth={0.9}
+          className="text-accent-soft absolute -right-5.5 -bottom-6.5 -z-10 size-25 -rotate-10"
+        />
+        <span
+          aria-hidden="true"
+          className="bg-accent-soft text-primary flex size-12 shrink-0 items-center justify-center rounded-lg"
+        >
+          <BookMark className="size-5.5" />
+        </span>
+        <div className="flex min-w-0 flex-col gap-1 pr-14">
+          <p className="font-medium">{empty}</p>
+          <p className="text-muted-foreground text-sm">{emptyHint}</p>
+        </div>
+      </div>
+    );
+  }
   if (books.length === 0) {
     return (
       <p className="text-muted-foreground rounded-lg border border-dashed px-4 py-6 text-center">
@@ -183,7 +208,12 @@ export function Library() {
           )}
         </div>
         {myBooks ? (
-          <BookGrid books={myBooks} progress={progress} empty="You have not uploaded a book yet." />
+          <BookGrid
+            books={myBooks}
+            progress={progress}
+            empty="You have not uploaded a book yet."
+            emptyHint="Your uploaded books will appear here."
+          />
         ) : (
           !error && <GridSkeleton />
         )}
